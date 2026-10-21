@@ -8,6 +8,10 @@ use crate::tasks::ui::virtual_directory::VirtualDirectoryManager;
 use crate::{InternalCommand, MountPayload};
 use core::fmt::Write as _;
 use core::str::{from_utf8, FromStr};
+use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+use embassy_sync::channel::{Receiver, Sender};
+use embassy_time::{Duration, Timer};
+use embedded_io_async::{Read, Seek, SeekFrom};
 use heapless::{String, Vec};
 use pico1541_common::DriveLocation;
 
@@ -402,6 +406,26 @@ where
                         *ctx.mounted_file_path = None;
                         continue;
                     }
+                    let is_d64 = filename.ends_with(".d64") || filename.ends_with(".D64");
+                    let is_g64 = filename.ends_with(".g64") || filename.ends_with(".G64");
+                    let is_rom = filename.ends_with(".bin")
+                        || filename.ends_with(".BIN")
+                        || filename.ends_with(".rom")
+                        || filename.ends_with(".ROM");
+
+                    if !use_internal && is_rom {
+                        prompt_and_install_rom(
+                            ctx.display,
+                            manager.storage,
+                            &ctx.context.action_rx,
+                            &ctx.context.settings_tx,
+                            manager.current_path.as_str(),
+                            filename,
+                            selected.size,
+                        )
+                        .await;
+                        continue;
+                    }
 
                     #[cfg(feature = "defmt")]
                     defmt::info!(
@@ -417,9 +441,6 @@ where
                     ctx.display.clear().await;
                     ctx.display.print(1, "   Mounting...  ").await;
                     ctx.display.request_redraw();
-
-                    let is_d64 = filename.ends_with(".d64") || filename.ends_with(".D64");
-                    let is_g64 = filename.ends_with(".g64") || filename.ends_with(".G64");
 
                     if is_d64 {
                         #[cfg(feature = "defmt")]
@@ -558,7 +579,187 @@ where
                 }
                 ctx.display.request_redraw();
             }
-            _ => {}
+            MenuEvent::ContextAction(idx) => {
+                if !use_internal {
+                    if let Some(selected) = manager.fetch_entry_at(idx).await {
+                        if !selected.is_dir {
+                            let filename = from_utf8(&selected.name)
+                                .unwrap_or("???")
+                                .trim_matches('\0');
+                            let is_rom = filename.ends_with(".bin")
+                                || filename.ends_with(".BIN")
+                                || filename.ends_with(".rom")
+                                || filename.ends_with(".ROM");
+                            if is_rom {
+                                prompt_and_install_rom(
+                                    ctx.display,
+                                    manager.storage,
+                                    &ctx.context.action_rx,
+                                    &ctx.context.settings_tx,
+                                    manager.current_path.as_str(),
+                                    filename,
+                                    selected.size,
+                                )
+                                .await;
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
+}
+
+async fn prompt_and_install_rom<D, S>(
+    display: &mut D,
+    storage: &mut S,
+    action_rx: &Receiver<'static, CriticalSectionRawMutex, crate::UiAction, 16>,
+    settings_tx: &Sender<'static, CriticalSectionRawMutex, crate::SettingsCommand, 8>,
+    current_path: &str,
+    filename: &str,
+    file_size: u32,
+) where
+    D: DisplayDriver,
+    S: FileStorageDriver,
+{
+    if file_size < 16384 || file_size % 16384 != 0 || file_size > 65536 {
+        display.clear().await;
+        display.print(1, " Invalid ROM size!").await;
+        display.print(3, " Must be 16/32/64KB").await;
+        display.request_redraw();
+        Timer::after(Duration::from_millis(1500)).await;
+        return;
+    }
+
+    let mut options = Vec::<String<32>, 5>::new();
+    let _ = options.push(String::from_str("Abort").unwrap());
+    let num_banks = file_size / 16384;
+    if num_banks == 1 {
+        let _ = options.push(String::from_str("Install ROM").unwrap());
+    } else {
+        for b in 1..=num_banks {
+            let mut s = String::<32>::new();
+            let _ = core::fmt::write(&mut s, format_args!("Install Bank {}", b));
+            let _ = options.push(s);
+        }
+    }
+
+    let mut ctx_menu = Menu::new("--- Install ROM? ---", options);
+    let opt_selected = loop {
+        match ctx_menu.run(display, action_rx).await {
+            MenuEvent::Selected(opt_idx) => break Some(opt_idx),
+            MenuEvent::Back | MenuEvent::Home => break None,
+            MenuEvent::Timeout => continue,
+            MenuEvent::ContextAction(_) => continue,
+            MenuEvent::LoadBlock(_) => {}
+            _ => break None,
+        }
+    };
+
+    if let Some(opt_idx) = opt_selected {
+        if opt_idx > 0 {
+            let bank = opt_idx as u32; // 1-indexed bank
+            install_rom_from_sd(
+                display,
+                storage,
+                settings_tx,
+                current_path,
+                filename,
+                bank,
+                num_banks,
+            )
+            .await;
+        }
+    }
+}
+
+pub async fn install_rom_from_sd<D, S>(
+    display: &mut D,
+    storage: &mut S,
+    settings_tx: &Sender<'static, CriticalSectionRawMutex, crate::SettingsCommand, 8>,
+    current_path: &str,
+    filename: &str,
+    bank: u32,
+    num_banks: u32,
+) where
+    D: DisplayDriver,
+    S: FileStorageDriver,
+{
+    display.clear().await;
+    display.print(1, " Installing ROM...").await;
+    display.request_redraw();
+
+    let full_path = join_path(current_path, filename);
+    let mut file = storage.open_file_handle(full_path.as_str());
+
+    let offset = (bank - 1) * 16384;
+    if file.seek(SeekFrom::Start(offset as u64)).await.is_err() {
+        display.print(2, " Seek Error!").await;
+        display.request_redraw();
+        Timer::after(Duration::from_millis(1500)).await;
+        return;
+    }
+
+    let mut dest_filename = String::<32>::new();
+    if num_banks == 1 {
+        let _ = dest_filename.push_str(&filename[..filename.len().min(31)]);
+    } else {
+        let (base, ext) = if let Some(idx) = filename.rfind('.') {
+            (&filename[..idx], &filename[idx..])
+        } else {
+            (filename, ".bin")
+        };
+        let max_base_len = 31usize.saturating_sub(ext.len() + 3);
+        let base_truncated = &base[..base.len().min(max_base_len)];
+        let _ = core::fmt::write(
+            &mut dest_filename,
+            format_args!("{}-B{}{}", base_truncated, bank, ext),
+        );
+    }
+
+    let _ = settings_tx
+        .send(crate::SettingsCommand::InstallRomStart {
+            filename: dest_filename,
+            size: 16384,
+            offset: 0,
+        })
+        .await;
+
+    let mut buf = [0u8; 256];
+    let mut bytes_read = 0;
+
+    while bytes_read < 16384 {
+        let to_read = (16384 - bytes_read).min(256);
+        match file.read(&mut buf[..to_read]).await {
+            Ok(0) => break,
+            Ok(n) => {
+                let mut chunk = heapless::Vec::<u8, 256>::new();
+                let _ = chunk.extend_from_slice(&buf[..n]);
+                settings_tx
+                    .send(crate::SettingsCommand::InstallRomChunk(chunk))
+                    .await;
+                bytes_read += n;
+
+                if bytes_read % 2048 == 0 {
+                    let mut prog = String::<32>::new();
+                    let _ = core::fmt::write(&mut prog, format_args!(" {} / 16384", bytes_read));
+                    display.print(3, &prog).await;
+                    display.request_redraw();
+                }
+            }
+            Err(_) => break,
+        }
+    }
+
+    settings_tx
+        .send(crate::SettingsCommand::InstallRomFinish)
+        .await;
+
+    if bytes_read == 16384 {
+        display.print(4, " ROM Installed!").await;
+    } else {
+        display.print(4, " Write Incomplete!").await;
+    }
+    display.request_redraw();
+    Timer::after(Duration::from_millis(1500)).await;
 }

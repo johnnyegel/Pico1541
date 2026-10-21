@@ -13,7 +13,8 @@ Unlike high-level IEC drive emulators (such as standard SD2IEC devices), **Pico1
 - [Architecture](#architecture)
 - [Hardware & Pinout](#hardware--pinout)
 - [ROM Installation & Legal Notice](#rom-installation--legal-notice)
-  - [Compile-Time Embedding (Flash LittleFS)](#compile-time-embedding-flash-littlefs)
+  - [Method 1: Installing ROMs via SD Card (On Device)](#method-1-installing-roms-via-sd-card-on-device)
+  - [Method 2: Compile-Time Embedding (Flash LittleFS)](#method-2-compile-time-embedding-flash-littlefs)
   - [Switching ROMs at Runtime (OLED Menu)](#switching-roms-at-runtime-oled-menu)
 - [Prerequisites](#prerequisites)
 - [Building & Flashing](#building--flashing)
@@ -130,11 +131,30 @@ Pico1541 interfaces with the 5V Commodore IEC bus using an open-collector invert
 > This repository **does NOT contain any Commodore ROM files**.
 > To use Pico1541, you must supply a legally obtained 16 KB (16,384 bytes) binary dump of a 1541 DOS ROM (such as `1541-II.251968-03.bin`, original `1541-c.bin`, or a licensed JiffyDOS 1541 ROM).
 
-The ROM file must have an exact size of **16,384 bytes** (`0x4000` bytes).
+The ROM file must have an exact size of **16,384 bytes** (`0x4000` bytes), or a multi-bank image of 32 KB / 64 KB.
 
-### Compile-Time Embedding (Flash LittleFS)
+### Method 1: Installing ROMs via SD Card (On Device)
 
-This is the standard and recommended installation method. The build system packages the ROMs into an internal LittleFS flash partition on the Pico 2, making the drive completely self-contained.
+You can install ROM files directly from your MicroSD card without rebuilding the firmware:
+
+1. Copy your `.bin` or `.rom` file(s) onto your MicroSD card.
+   - Standard 1541 DOS ROMs must be exactly **16 KB** (16,384 bytes).
+   - Multi-bank ROM images (**32 KB** or **64 KB**) are also supported.
+2. Insert the SD card into your Pico1541 and boot the device.
+3. Open the **SD Card** browser from the Main Menu.
+4. Scroll to your `.bin` or `.rom` file and press **Select** (or hold **Select**).
+5. The OLED will prompt:
+   ```text
+   --- Install ROM? ---
+   > Abort
+     Install ROM        (or Install Bank 1..N for multi-bank files)
+   ```
+6. Choose **Install ROM** (or the desired bank). The firmware copies the ROM into internal flash LittleFS (`/roms/`), displaying a progress counter and confirming with `ROM Installed!`.
+7. Navigate to **Settings → Select ROM** to activate the new ROM.
+
+### Method 2: Compile-Time Embedding (Flash LittleFS)
+
+Alternatively, the build system can package ROMs directly into the on-chip LittleFS partition during compilation, making the drive completely self-contained from first boot:
 
 1. Install `mklittlefs` on your system:
    - On Linux / macOS, build from source via [earlephilhower/mklittlefs](https://github.com/earlephilhower/mklittlefs) or install via your package manager.
