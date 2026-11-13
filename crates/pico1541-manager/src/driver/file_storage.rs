@@ -108,6 +108,116 @@ where
     pub partition_start: u64,
 }
 
+pub fn detect_partition_start(sector0: &[u8; 512]) -> Result<u64, ManagerError> {
+    // Both MBR and FAT boot sectors must have the boot signature 0x55, 0xAA at 510..511
+    if sector0[510] != 0x55 || sector0[511] != 0xAA {
+        #[cfg(feature = "defmt")]
+        defmt::info!("SD: No 0x55AA signature detected. Defaulting to sector 0.");
+        return Ok(0);
+    }
+
+    // 1. Check if sector 0 is a direct FAT Volume Boot Record (superfloppy format).
+    // A FAT boot sector begins with an x86 jump instruction (0xEB followed by 0x90, or 0xE9)
+    // and specifies bytes_per_sector == 512 at offset 11..12.
+    let is_jump = sector0[0] == 0xEB || sector0[0] == 0xE9;
+    let bytes_per_sec = u16::from_le_bytes([sector0[11], sector0[12]]);
+    let sec_per_clus = sector0[13];
+    let is_fat_vbr = is_jump
+        && bytes_per_sec == 512
+        && (sec_per_clus == 1
+            || sec_per_clus == 2
+            || sec_per_clus == 4
+            || sec_per_clus == 8
+            || sec_per_clus == 16
+            || sec_per_clus == 32
+            || sec_per_clus == 64
+            || sec_per_clus == 128);
+
+    if is_fat_vbr {
+        #[cfg(feature = "defmt")]
+        defmt::info!("SD: Sector 0 is a FAT VBR (superfloppy). Using sector 0.");
+        return Ok(0);
+    }
+
+    // 2. Scan all 4 partition table entries in MBR
+    // Partitions start at offset 446 (0x1BE), 16 bytes each.
+    let mut gpt_protective = false;
+    let mut candidate_lba = None;
+
+    for i in 0..4 {
+        let entry_offset = 446 + i * 16;
+        let part_type = sector0[entry_offset + 4];
+        let lba = u32::from_le_bytes([
+            sector0[entry_offset + 8],
+            sector0[entry_offset + 9],
+            sector0[entry_offset + 10],
+            sector0[entry_offset + 11],
+        ]);
+        let sectors_count = u32::from_le_bytes([
+            sector0[entry_offset + 12],
+            sector0[entry_offset + 13],
+            sector0[entry_offset + 14],
+            sector0[entry_offset + 15],
+        ]);
+
+        if part_type == 0xEE {
+            gpt_protective = true;
+        }
+
+        // Standard FAT partition types:
+        // 0x01: FAT12
+        // 0x04: FAT16 <32MB
+        // 0x06: FAT16B >=32MB
+        // 0x0B: FAT32 CHS
+        // 0x0C: FAT32 LBA
+        // 0x0E: FAT16X LBA
+        let is_fat_type = matches!(part_type, 0x01 | 0x04 | 0x06 | 0x0B | 0x0C | 0x0E);
+
+        if is_fat_type && lba > 0 && sectors_count > 0 {
+            #[cfg(feature = "defmt")]
+            defmt::info!(
+                "SD: Partition {} detected (type 0x{:02x}) at LBA {}",
+                i + 1,
+                part_type,
+                lba
+            );
+            return Ok(lba as u64);
+        }
+
+        if candidate_lba.is_none()
+            && part_type != 0x00
+            && part_type != 0xEE
+            && part_type != 0x05
+            && part_type != 0x0F
+            && lba > 0
+            && sectors_count > 0
+        {
+            candidate_lba = Some((i + 1, part_type, lba));
+        }
+    }
+
+    if gpt_protective {
+        #[cfg(feature = "defmt")]
+        defmt::warn!("SD: GPT protective MBR detected. Pico1541 requires MBR partitioning (e.g. MS-DOS FAT with MBR scheme).");
+        return Err(ManagerError::Io);
+    }
+
+    if let Some((_part_num, _part_type, lba)) = candidate_lba {
+        #[cfg(feature = "defmt")]
+        defmt::info!(
+            "SD: Partition {} candidate (type 0x{:02x}) at LBA {}",
+            _part_num,
+            _part_type,
+            lba
+        );
+        return Ok(lba as u64);
+    }
+
+    #[cfg(feature = "defmt")]
+    defmt::info!("SD: No valid partition entries found. Defaulting to sector 0.");
+    Ok(0)
+}
+
 impl<B, Det> FatStorage<B, Det>
 where
     B: fatfs::Read + fatfs::Write + fatfs::Seek + Send + Sync + Clone + 'static,
@@ -141,50 +251,23 @@ where
             defmt::info!("SD: checking partition table...");
 
             let mut raw_dev = self.block_dev.clone();
-            let _ = raw_dev
+            raw_dev
                 .seek(FatFsSeekFrom::Start(0))
                 .map_err(|_| ManagerError::Io)?;
 
             let mut sector0 = [0u8; 512];
-            let partition_start = if raw_dev.read(&mut sector0).is_ok() {
-                // Check MBR signature
-                if sector0[510] == 0x55 && sector0[511] == 0xAA {
-                    let part_type = sector0[446 + 4];
-                    if part_type != 0x00 {
-                        let lba = u32::from_le_bytes([
-                            sector0[446 + 8],
-                            sector0[446 + 9],
-                            sector0[446 + 10],
-                            sector0[446 + 11],
-                        ]);
-                        #[cfg(feature = "defmt")]
-                        defmt::info!(
-                            "SD: Partition table detected. Partition 1 LBA start: {}",
-                            lba
-                        );
-                        lba as u64
-                    } else {
-                        #[cfg(feature = "defmt")]
-                        defmt::info!(
-                            "SD: No partitions found in partition table. Defaulting to sector 0."
-                        );
-                        0
-                    }
-                } else {
-                    #[cfg(feature = "defmt")]
-                    defmt::info!(
-                        "SD: No valid partition table detected. Accessing sector 0 directly."
-                    );
-                    0
-                }
-            } else {
-                0
-            };
+            raw_dev.read(&mut sector0).map_err(|_| {
+                #[cfg(feature = "defmt")]
+                defmt::error!("SD: Failed to read sector 0");
+                ManagerError::Io
+            })?;
+
+            let partition_start = detect_partition_start(&sector0)?;
             self.partition_start = partition_start;
 
             let mut partitioned_dev =
-                PartitionedBlockDevice::new(self.block_dev.clone(), partition_start as u64);
-            let _ = partitioned_dev
+                PartitionedBlockDevice::new(self.block_dev.clone(), partition_start);
+            partitioned_dev
                 .seek(FatFsSeekFrom::Start(0))
                 .map_err(|_| ManagerError::Io)?;
 

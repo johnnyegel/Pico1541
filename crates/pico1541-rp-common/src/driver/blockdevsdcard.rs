@@ -87,6 +87,7 @@ where
             self.cs.set_low().map_err(|_| SdError::CsError)?;
 
             // CMD8
+            let mut is_v2 = false;
             let r1 = self.send_command(8, 0x000001AA, 0x87)?;
             if r1 == 0x01 {
                 let mut r7 = [0u8; 4];
@@ -94,6 +95,7 @@ where
                 if r7[2] != 0x01 || r7[3] != 0xAA {
                     return Err(SdError::CommandError(r1));
                 }
+                is_v2 = true;
             } else if r1 != 0x05 {
                 // 0x05 means illegal command (older SD cards)
                 return Err(SdError::CommandError(r1));
@@ -104,7 +106,8 @@ where
             self.cs.set_low().map_err(|_| SdError::CsError)?;
 
             // ACMD41: SD_SEND_OP_COND
-            let mut retries = 10000;
+            let hcs_arg = if is_v2 { 0x40000000 } else { 0x00000000 };
+            let mut retries = 100;
             loop {
                 let r1 = self.send_command(55, 0, 0xFF)?;
                 if r1 != 0x01 && r1 != 0x00 {
@@ -115,9 +118,12 @@ where
                 self.spi.write(&[0xFF]).map_err(|_| SdError::SpiError)?;
                 self.cs.set_low().map_err(|_| SdError::CsError)?;
 
-                let r1 = self.send_command(41, 0x40000000, 0xFF)?;
+                let r1 = self.send_command(41, hcs_arg, 0xFF)?;
                 if r1 == 0x00 {
                     break;
+                }
+                if r1 != 0x01 {
+                    return Err(SdError::CommandError(r1));
                 }
 
                 self.cs.set_high().map_err(|_| SdError::CsError)?;
@@ -128,6 +134,7 @@ where
                 if retries == 0 {
                     return Err(SdError::Timeout);
                 }
+                self.delay.delay_us(10_000);
             }
 
             self.cs.set_high().map_err(|_| SdError::CsError)?;
@@ -167,7 +174,7 @@ where
     }
 
     fn wait_not_busy(&mut self) -> Result<(), SdError> {
-        let mut retries = 100000;
+        let mut retries = 10000;
         let mut res = [0xFF];
         loop {
             self.spi_read(&mut res)?;
@@ -229,12 +236,16 @@ where
                 return Err(SdError::CommandError(r1));
             }
 
-            let mut retries = 100000;
+            let mut retries = 10000;
             let mut res = [0xFF];
             loop {
                 self.spi_read(&mut res)?;
                 if res[0] == 0xFE {
                     break;
+                }
+                // An SD error token in SPI mode has bit 7..4 = 0000 and non-zero lower bits
+                if (res[0] & 0xE0) == 0 && res[0] != 0 {
+                    return Err(SdError::CommandError(res[0]));
                 }
                 retries -= 1;
                 if retries == 0 {
@@ -446,41 +457,9 @@ where
     Cs: OutputPin + 'static,
     Delay: embedded_hal::delay::DelayNs + 'static,
 {
-    fn write(&mut self, buf: &[u8]) -> Result<usize, Self::Error> {
-        let mut total_written = 0;
-        let len = buf.len();
-        let card = unsafe { &mut *self.card_ptr };
-
-        while total_written < len {
-            let sector = (self.offset / 512) as u32;
-            let offset_in_sector = (self.offset % 512) as usize;
-            let bytes_avail = 512 - offset_in_sector;
-            let to_copy = min(len - total_written, bytes_avail);
-
-            if self.cached_sector != Some(sector) {
-                if to_copy < 512 {
-                    if card.read_block(sector, &mut self.cache).is_err() {
-                        self.cache = [0u8; 512];
-                    }
-                }
-                self.cached_sector = Some(sector);
-            }
-
-            self.cache[offset_in_sector..offset_in_sector + to_copy]
-                .copy_from_slice(&buf[total_written..total_written + to_copy]);
-
-            if let Err(e) = card.write_block(sector, &self.cache) {
-                defmt::error!(
-                    "SdBlockIo: write block failed: {:?}",
-                    defmt::Debug2Format(&e)
-                );
-                return Err(fatfs::Error::Io(()));
-            }
-
-            self.offset += to_copy as u64;
-            total_written += to_copy;
-        }
-        Ok(total_written)
+    fn write(&mut self, _buf: &[u8]) -> Result<usize, Self::Error> {
+        // SD card access is strictly read-only to protect user media and prevent accidental corruption.
+        Err(fatfs::Error::Io(()))
     }
 
     fn flush(&mut self) -> Result<(), Self::Error> {
