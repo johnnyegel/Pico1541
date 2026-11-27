@@ -15,4 +15,5 @@ CLAUDE.md
 !.cargo/config
 
 *.bin
+*.FCBak
 

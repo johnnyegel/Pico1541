@@ -4,3 +4,4 @@
 **/gerber/*
 **/fp-lib-table
 **/*.lck
+**/*-unsaved-export-*.kicad_prl
