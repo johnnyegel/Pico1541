@@ -4,8 +4,8 @@ use pico1541_common::magnetic_surface::MagneticSurface;
 use pico1541_common::track_buffer::{TrackBuffer, TrackLayout};
 
 // Speed zone PIO timing
-// The PIO program executes exactly 8 cycles per *bit*, not per byte!
-const PIO_CYCLES_PER_BIT: u64 = 8;
+// The PIO program executes exactly 10 cycles per *bit*, not per byte!
+const PIO_CYCLES_PER_BIT: u64 = 10;
 
 // We use exactly 100M for perfect real-time emulation.
 const PIO_TIMING_DENOMINATOR: u64 = 100_000_000 * PIO_CYCLES_PER_BIT;
@@ -30,6 +30,7 @@ pub struct PioMagneticSurface {
     _sync_pin: embassy_rp::pio::Pin<'static, embassy_rp::peripherals::PIO0>,
     _loaded_prg: embassy_rp::pio::LoadedProgram<'static, embassy_rp::peripherals::PIO0>,
     _sm: embassy_rp::pio::StateMachine<'static, embassy_rp::peripherals::PIO0, 0>,
+    entry_point_addr: u8,
 
     current_speed_zone: u8,
     pio_speed_zones: [u32; 4],
@@ -68,6 +69,7 @@ impl PioMagneticSurface {
         ];
         let prg = crate::pio::magnetic_surface_program();
         let loaded_prg = pio.common.load_program(&prg);
+        let entry_point_addr = loaded_prg.origin;
 
         let mut sm = pio.sm0;
         let mut cfg = embassy_rp::pio::Config::default();
@@ -103,6 +105,7 @@ impl PioMagneticSurface {
             _sync_pin: sync_pin,
             _loaded_prg: loaded_prg,
             _sm: sm,
+            entry_point_addr,
             current_speed_zone: 0xFF, // invalid to force update on first load
             pio_speed_zones,
             last_trans_count: 0,
@@ -223,24 +226,40 @@ impl PioMagneticSurface {
 
     #[link_section = ".core1_text"]
     #[inline(always)]
-    fn clear_pio_fifos() {
+    fn clear_pio_fifos(&self) {
         let pio = pac::PIO0;
+        // Disable SM0 while clearing FIFOs and resetting PC to entry_point
+        pio.ctrl()
+            .modify(|w| w.set_sm_enable(w.sm_enable() & !(1 << 0)));
+
         let shiftctrl = pio.sm(0).shiftctrl();
         shiftctrl.modify(|w| w.set_fjoin_rx(!w.fjoin_rx()));
         shiftctrl.modify(|w| w.set_fjoin_rx(!w.fjoin_rx()));
 
-        pio.ctrl().write(|w| {
-            w.set_sm_restart(1 << 0);
-            w.set_sm_enable(1 << 0);
-        });
+        // Restart SM0 (clears OSR/ISR/shift counters)
+        pio.ctrl().modify(|w| w.set_sm_restart(1 << 0));
+
+        // Force PC back to entry_point (unconditional JMP encoding is just the 5-bit address)
+        // so SYNC resets to 0, X resets to 9, and SM0 blocks at fetch_init until DMA feeds data.
+        pio.sm(0)
+            .instr()
+            .write(|w| w.set_instr((self.entry_point_addr & 0x1F) as u16));
+
+        // Re-enable SM0
+        pio.ctrl()
+            .modify(|w| w.set_sm_enable(w.sm_enable() | (1 << 0)));
     }
 
     #[link_section = ".core1_text"]
     #[inline(always)]
     fn set_stream_source_offset(&self, stream: &'static TrackBuffer, offset: u32) {
-        // :: Ensure the floppy DMA channels are stopped and the PIO FIFOs are cleared.
+        // :: Ensure the floppy DMA channels are stopped and fully aborted BEFORE
+        // clearing PIO FIFOs or reconfiguring DMA registers.
         Self::stop_floppy_dma();
-        Self::clear_pio_fifos();
+        let dma = pac::DMA;
+        while dma.chan_abort().read().chan_abort() & Self::DMA_FLOPPY_ABORT_MASK != 0 {}
+
+        self.clear_pio_fifos();
 
         // :: Set the new track pointer and length for the DMA transfer
         let track_ptr = stream.data as u32;
@@ -345,6 +364,13 @@ impl MagneticSurface for PioMagneticSurface {
         if is_running && self.stream_length > 1 {
             // Motor turned on, start DMA!
             Self::start_floppy_dma();
+            // Restore full track length into CH0's reload register (DBG_TCR) so that
+            // after finishing any offset-adjusted initial revolution, subsequent revolutions
+            // stream the complete track instead of a truncated length.
+            pac::DMA
+                .ch(0)
+                .trans_count()
+                .write_value(embassy_rp::pac::dma::regs::ChTransCount(self.stream_length));
         } else {
             // Motor turned off / no stream, stop DMA!
             Self::stop_floppy_dma();

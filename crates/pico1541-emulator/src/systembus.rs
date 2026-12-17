@@ -25,6 +25,7 @@ pub struct SystemBus<H: HostInterface, S: MagneticSurface> {
     pub time: crate::time::EmulatorTime,
     so_pulsed: bool,
     last_via2_out: u8,
+    last_mechanics_cycle: u32,
     pub last_atn: bool,
     pub current_pc: u16,
     _phantom: PhantomData<H>,
@@ -50,6 +51,7 @@ impl<H: HostInterface, S: MagneticSurface> SystemBus<H, S> {
             time: crate::time::EmulatorTime::new(),
             so_pulsed: false,
             last_via2_out: 0xFF,
+            last_mechanics_cycle: 0,
             last_atn: false,
             current_pc: 0,
             _phantom: PhantomData,
@@ -89,6 +91,7 @@ impl<H: HostInterface, S: MagneticSurface> SystemBus<H, S> {
         // Initialize last_via2_out to the ACTUAL reset state of the VIA (with motor ON
         // to emulate the VIA inputs pulling high on boot/reset until DOS configures DDRB).
         self.last_via2_out = self.via2.get_pb_out() | pico1541_common::context::via::VIA2_MASK_MOTOR;
+        self.last_mechanics_cycle = 0;
         self.last_atn = false;
         self.current_pc = 0;
 
@@ -104,9 +107,11 @@ impl<H: HostInterface, S: MagneticSurface> SystemBus<H, S> {
         self.sync_iec_bus(hardware, current_cycle, current_pc);
 
         // :? Is the motor running?
-        if self.is_motor_on() {
+        let mech_elapsed = current_cycle.wrapping_sub(self.last_mechanics_cycle);
+        self.last_mechanics_cycle = current_cycle;
+        if self.is_motor_on() && mech_elapsed > 0 {
             // -> Yes, then poll the drive mechanics for motor-on behavior
-            self.poll_mechanics_motor_on(elapsed, current_cycle);
+            self.poll_mechanics_motor_on(mech_elapsed, current_cycle);
         }
 
         // Handle device ID changes
@@ -292,7 +297,7 @@ impl<H: HostInterface, S: MagneticSurface> SystemBus<H, S> {
 
         let result = if (addr & 0x0400) == 0 {
             let reg = (addr & 0x0F) as usize;
-            if reg == 0x00 || reg == 0x0F {
+            if reg == 0x00 || reg == 0x0D || reg == 0x0F {
                 // Emulate the 6522 VIA's Phase 2 falling-edge latch.
                 // The physical change happens on the low edge of the clock (half a cycle later).
                 ctx.spin_until_half_cycle(cycle);
@@ -301,6 +306,15 @@ impl<H: HostInterface, S: MagneticSurface> SystemBus<H, S> {
 
             self.via1.read(addr)
         } else {
+            let reg = (addr & 0x0F) as usize;
+            if reg == 0x00 || reg == 0x01 || reg == 0x0D || reg == 0x0F {
+                ctx.spin_until_half_cycle(cycle);
+                if self.is_motor_on() {
+                    let mech_elapsed = cycle.wrapping_sub(self.last_mechanics_cycle);
+                    self.last_mechanics_cycle = cycle;
+                    self.poll_mechanics_motor_on(mech_elapsed, cycle);
+                }
+            }
             self.via2.read(addr)
         };
 

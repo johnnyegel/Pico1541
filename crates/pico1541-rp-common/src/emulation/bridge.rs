@@ -240,13 +240,18 @@ impl ViaHardware for HardwareBridge {
 
         if motor_on != self.motor_on {
             self.motor_on = motor_on;
-            let _ = CMD_CHANNEL.try_send(InternalCommand::MotorState(motor_on));
+            MOTOR_STATE_VALUE.store(motor_on, Ordering::Relaxed);
+            MOTOR_STATE_PENDING.store(true, Ordering::Release);
 
             if motor_on {
                 crate::emulation::profiler::start_profiling();
             } else {
                 crate::emulation::profiler::snapshot_profiling();
             }
+
+            embassy_rp::pac::TIMER0
+                .intf()
+                .write(|w| w.set_alarm(3, true));
         }
     }
 
@@ -356,12 +361,29 @@ pub fn init_iec_pio(mut pio1: embassy_rp::pio::Pio<'static, embassy_rp::peripher
 }
 
 use pico1541_common::interface::TrackHandoff;
-use core::sync::atomic::{AtomicU8};
+use core::sync::atomic::{AtomicBool, AtomicU8};
 use embassy_sync::signal::Signal;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 
 static TRACK_REQUEST: AtomicU8 = AtomicU8::new(34);
+static TRACK_PENDING: AtomicBool = AtomicBool::new(false);
 static TRACK_SIGNAL: Signal<CriticalSectionRawMutex, ()> = Signal::new();
+
+static MOTOR_STATE_PENDING: AtomicBool = AtomicBool::new(false);
+static MOTOR_STATE_VALUE: AtomicBool = AtomicBool::new(false);
+
+/// Drains lock-free notifications posted by Core 1 inside Core 0's `TIMER0_IRQ_3` handler.
+/// This keeps Core 1 completely free of `CriticalSectionRawMutex` spinlocks and Flash calls.
+pub fn handle_core1_irq_events() {
+    if TRACK_PENDING.swap(false, Ordering::AcqRel) {
+        TRACK_SIGNAL.signal(());
+    }
+    if MOTOR_STATE_PENDING.swap(false, Ordering::AcqRel) {
+        let active = MOTOR_STATE_VALUE.load(Ordering::Relaxed);
+        let _ = CMD_CHANNEL.try_send(InternalCommand::MotorState(active));
+    }
+    crate::emulation::profiler::flush_deferred_profiling_log();
+}
 
 pub struct RpTrackHandoff;
 
@@ -372,17 +394,19 @@ impl RpTrackHandoff {
 }
 
 impl TrackHandoff for RpTrackHandoff {
+    #[link_section = ".core1_text"]
+    #[inline(always)]
     fn notify_track_change(&mut self, half_track: u8) {
-        TRACK_REQUEST.store(half_track, Ordering::Relaxed);
-        TRACK_SIGNAL.signal(());
-        
+        TRACK_REQUEST.store(half_track, Ordering::Release);
+        TRACK_PENDING.store(true, Ordering::Release);
+
         embassy_rp::pac::TIMER0
             .intf()
             .write(|w| w.set_alarm(3, true));
     }
 
     fn current_track(&self) -> u8 {
-        TRACK_REQUEST.load(Ordering::Relaxed)
+        TRACK_REQUEST.load(Ordering::Acquire)
     }
 
     async fn wait_for_change(&mut self) -> u8 {

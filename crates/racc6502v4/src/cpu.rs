@@ -14,6 +14,7 @@ pub struct CPU {
     pub pc: u16,
     pub p: u8,
     pub pending_interrupt: Option<Interrupt>,
+    irq_delay_override: Option<bool>,
     pub pending_so: bool,
     last_so_pin: bool,
     pub cycles: u32,
@@ -153,6 +154,7 @@ impl CPU {
             pc: 0,
             p: 0x24,
             pending_interrupt: None,
+            irq_delay_override: None,
             pending_so: false,
             last_so_pin: false,
             cycles: 0,
@@ -165,6 +167,7 @@ impl CPU {
         self.pc = self.read_word(bus, ctx, offset, 0xFFFC);
         self.s = self.s.wrapping_sub(3);
         self.p |= FLAG_I;
+        self.irq_delay_override = None;
     }
 }
 
@@ -292,6 +295,11 @@ impl CPU {
     #[link_section = ".core1_text"]
     #[inline(always)]
     pub fn step<B: Bus>(&mut self, bus: &mut B, ctx: &mut B::Ctx) -> u32 {
+        let irq_masked = self
+            .irq_delay_override
+            .take()
+            .unwrap_or((self.p & FLAG_I) != 0);
+
         if let Some(interrupt) = self.pending_interrupt.take() {
             let offset = 0;
             match interrupt {
@@ -304,7 +312,7 @@ impl CPU {
                     return elapsed;
                 }
                 Interrupt::Irq => {
-                    if self.p & FLAG_I == 0 {
+                    if !irq_masked {
                         self.push_word(bus, ctx, offset, self.pc);
                         self.push(bus, ctx, offset, self.p | FLAG_U);
                         self.p |= FLAG_I;
@@ -331,6 +339,7 @@ impl CPU {
         let opcode = unsafe { *self.instr_ptr };
         self.instr_ptr = unsafe { self.instr_ptr.add(1) };
         self.pc = self.pc.wrapping_add(1);
+        let prev_i = self.p & FLAG_I;
 
         let elapsed = match opcode {
             0x00 => crate::opcodes::op_00(self, bus, ctx),
@@ -590,6 +599,14 @@ impl CPU {
             0xfe => crate::opcodes::op_fe(self, bus, ctx),
             0xff => crate::opcodes::op_ff(self, bus, ctx),
         };
+        // NMOS 6502 polls IRQ on the penultimate cycle before CLI ($58), SEI ($78), or PLP ($28)
+        // updates the I flag (unlike RTI $40 which updates P early).
+        if matches!(opcode, 0x58 | 0x78 | 0x28) {
+            let new_i = self.p & FLAG_I;
+            if prev_i != new_i {
+                self.irq_delay_override = Some(prev_i != 0);
+            }
+        }
         self.cycles = self.cycles.wrapping_add(elapsed);
         elapsed
     }

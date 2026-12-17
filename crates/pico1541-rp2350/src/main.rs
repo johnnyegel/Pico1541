@@ -108,6 +108,7 @@ unsafe fn TIMER0_IRQ_3() {
     embassy_rp::pac::TIMER0
         .intf()
         .write(|w| w.set_alarm(3, false));
+    pico1541_rp_common::emulation::bridge::handle_core1_irq_events();
     EXECUTOR_HIGH.on_interrupt();
 }
 
@@ -148,8 +149,24 @@ async fn main(spawner: Spawner) {
         }
     }
 
-    // Set VREG to 1.20V to safely support the 250MHz overclock
-    // On RP2350, VREG control is different, skipping for now.
+    // Set RP2350 POWMAN VREG to 1.20V (vsel = 0b01101) before ramping clocks to 250 MHz.
+    // Default VREG (1.10V) is only rated to 150 MHz. All POWMAN writes require password 0x5AFE << 16.
+    {
+        const POWMAN_PASSWORD: u32 = 0x5AFE << 16;
+        let powman = embassy_rp::pac::POWMAN;
+        powman.vreg_ctrl().modify(|w| {
+            w.set_unlock(true);
+            w.0 = (w.0 & 0x0000_FFFF) | POWMAN_PASSWORD;
+        });
+        while powman.vreg().read().update_in_progress() {}
+        powman.vreg().modify(|w| {
+            w.set_vsel(0b01101); // 1.20V
+            w.0 = (w.0 & 0x0000_FFFF) | POWMAN_PASSWORD;
+        });
+        while powman.vreg().read().update_in_progress() {}
+        // Allow regulator output to settle before switching to 250 MHz PLL.
+        cortex_m::asm::delay(20_000);
+    }
 
     let mut config = embassy_rp::config::Config::default();
     config.clocks = embassy_rp::clocks::ClockConfig::system_freq(SYSTEM_CLOCK_FREQ).unwrap();
@@ -308,14 +325,10 @@ async fn main(spawner: Spawner) {
     SNOOPER_CONFIG.update_device_id(drive_id);
     pico1541_rp_common::tasks::sound::CURRENT_SOUND_SETTINGS.set(sound_settings);
 
-    // Force RP2040 Timer to 1us ticks (12 cycles of 12MHz clk_ref)
-    let (old_val, new_val) = unsafe {
-        let timer_tick_reg = 0x4005802c as *mut u32;
-        let old = core::ptr::read_volatile(timer_tick_reg);
-        // Set to 12 cycles per tick and ENABLE bit (1 << 9 | 12 = 524)
-        core::ptr::write_volatile(timer_tick_reg, (1 << 9) | 12);
-        let new = core::ptr::read_volatile(timer_tick_reg);
-        (old, new)
+    // Read RP2350 TIMER0 tick generator configuration (configured by embassy_rp::init)
+    let (old_val, new_val) = {
+        let tick_val = embassy_rp::pac::TICKS.timer0_cycles().read().0;
+        (tick_val, tick_val)
     };
 
     // Timer speed verification

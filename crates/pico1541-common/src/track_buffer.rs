@@ -570,7 +570,7 @@ impl EmulatorHandle {
 
     #[inline(always)]
     pub fn get_generation(&self) -> u8 {
-        self.core_buffer.generation.load(Ordering::Relaxed)
+        self.core_buffer.generation.load(Ordering::Acquire)
     }
 
     #[inline(always)]

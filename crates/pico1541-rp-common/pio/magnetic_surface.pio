@@ -1,59 +1,66 @@
 .program gcr_decoder
 
 ; --- HARDWARE CONFIGURATION REQUIREMENTS ---
-; 1. OSR Autopull    = false 
+; 1. OSR Autopull    = false
 ; 2. ISR Autopush    = true  (Threshold 8)
 ; 3. Shift Direction = Left  (MSB first)
-; 4. SET Pin Mapping = GPIO 10 (SYNC)
+; 4. SET Pin Mapping = GPIO 24 (SYNC shadow)
+; 5. Every bit path (normal 0/1, SYNC entry, SYNC hold, SYNC exit, OSR empty/non-empty)
+;    executes in EXACTLY 10 PIO cycles per bit.
 ; -------------------------------------------
 
 public entry_point:
-    set pindirs, 1         ; Force Output Enable high for the SYNC pin
-    set pins, 0            ; SYNC starts low
-    set x, 9               ; 10 consecutive 1s needed
+    set pindirs, 1          ; Force Output Enable high for the SYNC pin
+    set pins, 0             ; SYNC starts low
+    set x, 9                ; 10 consecutive 1s needed
 
 fetch_init:
-    pull block             ; Prime the OSR on boot before the loop starts
+    pull block              ; Prime the OSR on boot before the loop starts
     out null, 24
 
-read_bit:                  ; [Cycle 1] Start of the 8-cycle loop
-    out y, 1               ; [Cycle 1] Pull 1 bit from OSR
-    jmp !y is_zero         ; [Cycle 2] If 0, jump to is_zero path
+read_bit:                   ; [Cycle 1] Start of the 10-cycle loop
+    out y, 1                ; [Cycle 1] Pull 1 bit from OSR
+    jmp !y is_zero          ; [Cycle 2] If 0, jump to is_zero path
 
-is_one:                    ; --- THE '1' PATH ---
-    in y, 1                ; [Cycle 3] Shift '1' into ISR
-    jmp x-- check_osre     ; [Cycle 4] Decrement SYNC counter. If > 0, jump to gate.
+is_one:                     ; --- THE '1' PATH ---
+    in y, 1                 ; [Cycle 3] Shift '1' into ISR
+    jmp x-- one_pad         ; [Cycle 4] Decrement SYNC counter. If > 0, pad to gate.
 
-    ; --- SYNC CONDITION TRIGGERED (X hit 0) ---
-    set pins, 1            ; Drive SYNC high
-    mov isr, null          ; Purge framing garbage AND clear shift counter (without pushing phantom byte)
-sync_wait:
-    jmp !osre sync_do      ; Check if OSR has bits
-    pull block             ; Fetch next word
-    out null, 24           ; Strip padding
-sync_do:
-    out y, 1               ; Pull next bit
-    jmp !y sync_broken     ; If 0, SYNC is over!
-    jmp sync_wait          ; If 1, stay trapped in SYNC
-sync_broken:
-    set pins, 0            ; Drive SYNC low
-    in y, 1                ; Shift the '0' into the fresh ISR
-    set x, 9               ; Reset SYNC counter
-    jmp check_osre         ; Re-enter the timing gate
+    ; --- SYNC CONDITION TRIGGERED (X hit 0 on 10th '1' bit) ---
+    set pins, 1             ; [Cycle 5] Drive SYNC high
+    mov isr, null           ; [Cycle 6] Purge framing garbage & clear shift counter
+sync_osre:                  ; [Cycle 7] SYNC timing gate
+    jmp !osre sync_pad      ; [Cycle 7] If OSR has data, jump to pad
+    pull block              ; [Cycle 8] Fetch next byte from DMA
+    out null, 24            ; [Cycle 9] Discard padding
+    jmp sync_wait           ; [Cycle 10] Enter/continue SYNC wait
 
-is_zero:                   ; --- THE '0' PATH ---
-    in y, 1                ; [Cycle 3] Shift '0' into ISR
-    set x, 9               ; [Cycle 4] Reset SYNC counter
+sync_wait:                  ; [Cycle 1] Start of 10-cycle SYNC loop
+    out y, 1                ; [Cycle 1] Pull next bit
+    jmp !y sync_broken      ; [Cycle 2] If 0, SYNC is over!
+    jmp sync_osre [3]       ; [Cycles 3..6] Stay in SYNC, jump to SYNC timing gate
 
-check_osre:                ; --- THE TIMING GATE ---
-    jmp !osre delay_pad    ; [Cycle 5] If OSR HAS DATA (!empty), jump to padding
+sync_pad:                   ; [Cycle 8] Non-fetch pad for SYNC loop
+    jmp sync_wait [2]       ; [Cycles 8..10] Loop back to sync_wait
 
-fetch_next:                ; --- THE FETCH PATH (OSR is empty) ---
-    pull block             ; [Cycle 6] Grab next word from DMA
-    out null, 24           ; [Cycle 7] Discard padding
-    jmp read_bit           ; [Cycle 8] Loop back to start
+sync_broken:                ; [Cycle 3] First '0' bit after SYNC
+    set pins, 0             ; [Cycle 3] Drive SYNC low
+    in y, 1                 ; [Cycle 4] Shift the '0' into the fresh ISR
+    set x, 9                ; [Cycle 5] Reset SYNC counter
+    jmp check_osre          ; [Cycle 6] Enter timing gate at Cycle 7
 
-delay_pad:                 ; --- THE NON-FETCH PATH (OSR has data) ---
-    nop                    ; [Cycle 6] Burn a cycle to match 'pull'
-    nop                    ; [Cycle 7] Burn a cycle to match 'out null'
-    jmp read_bit           ; [Cycle 8] Loop back to start
+one_pad:                    ; [Cycle 5] Pad normal '1' path to Cycle 7
+    jmp check_osre [1]      ; [Cycles 5..6] Enter timing gate at Cycle 7
+
+is_zero:                    ; --- THE '0' PATH ---
+    in y, 1                 ; [Cycle 3] Shift '0' into ISR
+    set x, 9 [2]            ; [Cycles 4..6] Reset SYNC counter & pad to Cycle 7
+
+check_osre:                 ; --- THE TIMING GATE (Cycle 7) ---
+    jmp !osre delay_pad     ; [Cycle 7] If OSR HAS DATA (!empty), jump to padding
+    pull block              ; [Cycle 8] Grab next word from DMA
+    out null, 24            ; [Cycle 9] Discard padding
+    jmp read_bit            ; [Cycle 10] Loop back to start
+
+delay_pad:                  ; --- THE NON-FETCH PATH (OSR has data) ---
+    jmp read_bit [2]        ; [Cycles 8..10] Pad to match fetch & loop back to start

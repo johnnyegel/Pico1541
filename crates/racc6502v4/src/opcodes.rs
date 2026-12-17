@@ -58,6 +58,7 @@ pub fn op_01<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         } as u16;
         (hi << 8) | lo
     };
+    offset += 1;
     let val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
@@ -112,10 +113,15 @@ pub fn op_03<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         } as u16;
         (hi << 8) | lo
     };
+    offset += 1;
     let mut val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
         v
+    };
+    {
+        cpu.write(bus, ctx, offset, addr, val);
+        offset += 1;
     };
 
     if (val & 0x80) != 0 { cpu.p |= FLAG_C; } else { cpu.p &= !FLAG_C; }
@@ -181,6 +187,10 @@ pub fn op_06<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         offset += 1;
         v
     };
+    {
+        cpu.write(bus, ctx, offset, addr, val);
+        offset += 1;
+    };
     if val & 0x80 != 0 {
         cpu.p |= FLAG_C;
     } else {
@@ -213,6 +223,10 @@ pub fn op_07<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
         v
+    };
+    {
+        cpu.write(bus, ctx, offset, addr, val);
+        offset += 1;
     };
 
     if (val & 0x80) != 0 { cpu.p |= FLAG_C; } else { cpu.p &= !FLAG_C; }
@@ -352,6 +366,10 @@ pub fn op_0e<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         offset += 1;
         v
     };
+    {
+        cpu.write(bus, ctx, offset, addr, val);
+        offset += 1;
+    };
     if val & 0x80 != 0 {
         cpu.p |= FLAG_C;
     } else {
@@ -384,6 +402,10 @@ pub fn op_0f<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
         v
+    };
+    {
+        cpu.write(bus, ctx, offset, addr, val);
+        offset += 1;
     };
 
     if (val & 0x80) != 0 { cpu.p |= FLAG_C; } else { cpu.p &= !FLAG_C; }
@@ -450,6 +472,9 @@ pub fn op_11<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         page_cross = (a & 0xFF00) != (base & 0xFF00);
         a
     };
+    if page_cross {
+        offset += 1;
+    }
     let val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
@@ -509,10 +534,15 @@ pub fn op_13<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         page_cross = (a & 0xFF00) != (base & 0xFF00);
         a
     };
+    offset += 1;
     let mut val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
         v
+    };
+    {
+        cpu.write(bus, ctx, offset, addr, val);
+        offset += 1;
     };
 
     if (val & 0x80) != 0 { cpu.p |= FLAG_C; } else { cpu.p &= !FLAG_C; }
@@ -550,6 +580,7 @@ pub fn op_15<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         v
     }
     .wrapping_add(cpu.x) as u16;
+    offset += 1;
     let val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
@@ -575,10 +606,15 @@ pub fn op_16<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         v
     }
     .wrapping_add(cpu.x) as u16;
+    offset += 1;
     let mut val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
         v
+    };
+    {
+        cpu.write(bus, ctx, offset, addr, val);
+        offset += 1;
     };
     if val & 0x80 != 0 {
         cpu.p |= FLAG_C;
@@ -609,10 +645,15 @@ pub fn op_17<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         v
     }
     .wrapping_add(cpu.x) as u16;
+    offset += 1;
     let mut val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
         v
+    };
+    {
+        cpu.write(bus, ctx, offset, addr, val);
+        offset += 1;
     };
 
     if (val & 0x80) != 0 { cpu.p |= FLAG_C; } else { cpu.p &= !FLAG_C; }
@@ -655,6 +696,9 @@ pub fn op_19<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         page_cross = (a & 0xFF00) != (base & 0xFF00);
         a
     };
+    if page_cross {
+        offset += 1;
+    }
     let val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
@@ -693,10 +737,15 @@ pub fn op_1b<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         page_cross = (a & 0xFF00) != (base & 0xFF00);
         a
     };
+    offset += 1;
     let mut val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
         v
+    };
+    {
+        cpu.write(bus, ctx, offset, addr, val);
+        offset += 1;
     };
 
     if (val & 0x80) != 0 { cpu.p |= FLAG_C; } else { cpu.p &= !FLAG_C; }
@@ -750,6 +799,9 @@ pub fn op_1d<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         page_cross = (a & 0xFF00) != (base & 0xFF00);
         a
     };
+    if page_cross {
+        offset += 1;
+    }
     let val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
@@ -782,10 +834,15 @@ pub fn op_1e<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         page_cross = (a & 0xFF00) != (base & 0xFF00);
         a
     };
+    offset += 1;
     let mut val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
         v
+    };
+    {
+        cpu.write(bus, ctx, offset, addr, val);
+        offset += 1;
     };
     if val & 0x80 != 0 {
         cpu.p |= FLAG_C;
@@ -820,10 +877,15 @@ pub fn op_1f<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         page_cross = (a & 0xFF00) != (base & 0xFF00);
         a
     };
+    offset += 1;
     let mut val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
         v
+    };
+    {
+        cpu.write(bus, ctx, offset, addr, val);
+        offset += 1;
     };
 
     if (val & 0x80) != 0 { cpu.p |= FLAG_C; } else { cpu.p &= !FLAG_C; }
@@ -883,6 +945,7 @@ pub fn op_21<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         } as u16;
         (hi << 8) | lo
     };
+    offset += 1;
     let val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
@@ -937,10 +1000,15 @@ pub fn op_23<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         } as u16;
         (hi << 8) | lo
     };
+    offset += 1;
     let mut val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
         v
+    };
+    {
+        cpu.write(bus, ctx, offset, addr, val);
+        offset += 1;
     };
 
     let c = if cpu.p & FLAG_C != 0 { 1 } else { 0 };
@@ -1019,6 +1087,10 @@ pub fn op_26<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         offset += 1;
         v
     };
+    {
+        cpu.write(bus, ctx, offset, addr, val);
+        offset += 1;
+    };
     let c = if cpu.p & FLAG_C != 0 { 1 } else { 0 };
     if val & 0x80 != 0 {
         cpu.p |= FLAG_C;
@@ -1052,6 +1124,10 @@ pub fn op_27<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
         v
+    };
+    {
+        cpu.write(bus, ctx, offset, addr, val);
+        offset += 1;
     };
 
     let c = if cpu.p & FLAG_C != 0 { 1 } else { 0 };
@@ -1206,6 +1282,10 @@ pub fn op_2e<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         offset += 1;
         v
     };
+    {
+        cpu.write(bus, ctx, offset, addr, val);
+        offset += 1;
+    };
     let c = if cpu.p & FLAG_C != 0 { 1 } else { 0 };
     if val & 0x80 != 0 {
         cpu.p |= FLAG_C;
@@ -1239,6 +1319,10 @@ pub fn op_2f<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
         v
+    };
+    {
+        cpu.write(bus, ctx, offset, addr, val);
+        offset += 1;
     };
 
     let c = if cpu.p & FLAG_C != 0 { 1 } else { 0 };
@@ -1306,6 +1390,9 @@ pub fn op_31<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         page_cross = (a & 0xFF00) != (base & 0xFF00);
         a
     };
+    if page_cross {
+        offset += 1;
+    }
     let val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
@@ -1365,10 +1452,15 @@ pub fn op_33<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         page_cross = (a & 0xFF00) != (base & 0xFF00);
         a
     };
+    offset += 1;
     let mut val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
         v
+    };
+    {
+        cpu.write(bus, ctx, offset, addr, val);
+        offset += 1;
     };
 
     let c = if cpu.p & FLAG_C != 0 { 1 } else { 0 };
@@ -1407,6 +1499,7 @@ pub fn op_35<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         v
     }
     .wrapping_add(cpu.x) as u16;
+    offset += 1;
     let val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
@@ -1432,10 +1525,15 @@ pub fn op_36<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         v
     }
     .wrapping_add(cpu.x) as u16;
+    offset += 1;
     let mut val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
         v
+    };
+    {
+        cpu.write(bus, ctx, offset, addr, val);
+        offset += 1;
     };
     let c = if cpu.p & FLAG_C != 0 { 1 } else { 0 };
     if val & 0x80 != 0 {
@@ -1467,10 +1565,15 @@ pub fn op_37<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         v
     }
     .wrapping_add(cpu.x) as u16;
+    offset += 1;
     let mut val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
         v
+    };
+    {
+        cpu.write(bus, ctx, offset, addr, val);
+        offset += 1;
     };
 
     let c = if cpu.p & FLAG_C != 0 { 1 } else { 0 };
@@ -1514,6 +1617,9 @@ pub fn op_39<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         page_cross = (a & 0xFF00) != (base & 0xFF00);
         a
     };
+    if page_cross {
+        offset += 1;
+    }
     let val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
@@ -1552,10 +1658,15 @@ pub fn op_3b<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         page_cross = (a & 0xFF00) != (base & 0xFF00);
         a
     };
+    offset += 1;
     let mut val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
         v
+    };
+    {
+        cpu.write(bus, ctx, offset, addr, val);
+        offset += 1;
     };
 
     let c = if cpu.p & FLAG_C != 0 { 1 } else { 0 };
@@ -1610,6 +1721,9 @@ pub fn op_3d<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         page_cross = (a & 0xFF00) != (base & 0xFF00);
         a
     };
+    if page_cross {
+        offset += 1;
+    }
     let val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
@@ -1642,10 +1756,15 @@ pub fn op_3e<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         page_cross = (a & 0xFF00) != (base & 0xFF00);
         a
     };
+    offset += 1;
     let mut val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
         v
+    };
+    {
+        cpu.write(bus, ctx, offset, addr, val);
+        offset += 1;
     };
     let c = if cpu.p & FLAG_C != 0 { 1 } else { 0 };
     if val & 0x80 != 0 {
@@ -1681,10 +1800,15 @@ pub fn op_3f<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         page_cross = (a & 0xFF00) != (base & 0xFF00);
         a
     };
+    offset += 1;
     let mut val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
         v
+    };
+    {
+        cpu.write(bus, ctx, offset, addr, val);
+        offset += 1;
     };
 
     let c = if cpu.p & FLAG_C != 0 { 1 } else { 0 };
@@ -1746,6 +1870,7 @@ pub fn op_41<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         } as u16;
         (hi << 8) | lo
     };
+    offset += 1;
     let val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
@@ -1800,10 +1925,15 @@ pub fn op_43<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         } as u16;
         (hi << 8) | lo
     };
+    offset += 1;
     let mut val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
         v
+    };
+    {
+        cpu.write(bus, ctx, offset, addr, val);
+        offset += 1;
     };
 
     if (val & 0x01) != 0 { cpu.p |= FLAG_C; } else { cpu.p &= !FLAG_C; }
@@ -1869,6 +1999,10 @@ pub fn op_46<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         offset += 1;
         v
     };
+    {
+        cpu.write(bus, ctx, offset, addr, val);
+        offset += 1;
+    };
     if val & 0x01 != 0 {
         cpu.p |= FLAG_C;
     } else {
@@ -1901,6 +2035,10 @@ pub fn op_47<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
         v
+    };
+    {
+        cpu.write(bus, ctx, offset, addr, val);
+        offset += 1;
     };
 
     if (val & 0x01) != 0 { cpu.p |= FLAG_C; } else { cpu.p &= !FLAG_C; }
@@ -2051,6 +2189,10 @@ pub fn op_4e<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         offset += 1;
         v
     };
+    {
+        cpu.write(bus, ctx, offset, addr, val);
+        offset += 1;
+    };
     if val & 0x01 != 0 {
         cpu.p |= FLAG_C;
     } else {
@@ -2083,6 +2225,10 @@ pub fn op_4f<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
         v
+    };
+    {
+        cpu.write(bus, ctx, offset, addr, val);
+        offset += 1;
     };
 
     if (val & 0x01) != 0 { cpu.p |= FLAG_C; } else { cpu.p &= !FLAG_C; }
@@ -2149,6 +2295,9 @@ pub fn op_51<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         page_cross = (a & 0xFF00) != (base & 0xFF00);
         a
     };
+    if page_cross {
+        offset += 1;
+    }
     let val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
@@ -2208,10 +2357,15 @@ pub fn op_53<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         page_cross = (a & 0xFF00) != (base & 0xFF00);
         a
     };
+    offset += 1;
     let mut val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
         v
+    };
+    {
+        cpu.write(bus, ctx, offset, addr, val);
+        offset += 1;
     };
 
     if (val & 0x01) != 0 { cpu.p |= FLAG_C; } else { cpu.p &= !FLAG_C; }
@@ -2249,6 +2403,7 @@ pub fn op_55<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         v
     }
     .wrapping_add(cpu.x) as u16;
+    offset += 1;
     let val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
@@ -2274,10 +2429,15 @@ pub fn op_56<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         v
     }
     .wrapping_add(cpu.x) as u16;
+    offset += 1;
     let mut val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
         v
+    };
+    {
+        cpu.write(bus, ctx, offset, addr, val);
+        offset += 1;
     };
     if val & 0x01 != 0 {
         cpu.p |= FLAG_C;
@@ -2308,10 +2468,15 @@ pub fn op_57<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         v
     }
     .wrapping_add(cpu.x) as u16;
+    offset += 1;
     let mut val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
         v
+    };
+    {
+        cpu.write(bus, ctx, offset, addr, val);
+        offset += 1;
     };
 
     if (val & 0x01) != 0 { cpu.p |= FLAG_C; } else { cpu.p &= !FLAG_C; }
@@ -2354,6 +2519,9 @@ pub fn op_59<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         page_cross = (a & 0xFF00) != (base & 0xFF00);
         a
     };
+    if page_cross {
+        offset += 1;
+    }
     let val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
@@ -2392,10 +2560,15 @@ pub fn op_5b<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         page_cross = (a & 0xFF00) != (base & 0xFF00);
         a
     };
+    offset += 1;
     let mut val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
         v
+    };
+    {
+        cpu.write(bus, ctx, offset, addr, val);
+        offset += 1;
     };
 
     if (val & 0x01) != 0 { cpu.p |= FLAG_C; } else { cpu.p &= !FLAG_C; }
@@ -2449,6 +2622,9 @@ pub fn op_5d<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         page_cross = (a & 0xFF00) != (base & 0xFF00);
         a
     };
+    if page_cross {
+        offset += 1;
+    }
     let val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
@@ -2481,10 +2657,15 @@ pub fn op_5e<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         page_cross = (a & 0xFF00) != (base & 0xFF00);
         a
     };
+    offset += 1;
     let mut val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
         v
+    };
+    {
+        cpu.write(bus, ctx, offset, addr, val);
+        offset += 1;
     };
     if val & 0x01 != 0 {
         cpu.p |= FLAG_C;
@@ -2519,10 +2700,15 @@ pub fn op_5f<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         page_cross = (a & 0xFF00) != (base & 0xFF00);
         a
     };
+    offset += 1;
     let mut val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
         v
+    };
+    {
+        cpu.write(bus, ctx, offset, addr, val);
+        offset += 1;
     };
 
     if (val & 0x01) != 0 { cpu.p |= FLAG_C; } else { cpu.p &= !FLAG_C; }
@@ -2579,6 +2765,7 @@ pub fn op_61<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         } as u16;
         (hi << 8) | lo
     };
+    offset += 1;
     let val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
@@ -2632,10 +2819,15 @@ pub fn op_63<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         } as u16;
         (hi << 8) | lo
     };
+    offset += 1;
     let mut val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
         v
+    };
+    {
+        cpu.write(bus, ctx, offset, addr, val);
+        offset += 1;
     };
 
     let c = if cpu.p & FLAG_C != 0 { 0x80 } else { 0 };
@@ -2700,6 +2892,10 @@ pub fn op_66<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         offset += 1;
         v
     };
+    {
+        cpu.write(bus, ctx, offset, addr, val);
+        offset += 1;
+    };
     let c = if cpu.p & FLAG_C != 0 { 0x80 } else { 0 };
     if val & 0x01 != 0 {
         cpu.p |= FLAG_C;
@@ -2733,6 +2929,10 @@ pub fn op_67<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
         v
+    };
+    {
+        cpu.write(bus, ctx, offset, addr, val);
+        offset += 1;
     };
 
     let c = if cpu.p & FLAG_C != 0 { 0x80 } else { 0 };
@@ -2916,6 +3116,10 @@ pub fn op_6e<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         offset += 1;
         v
     };
+    {
+        cpu.write(bus, ctx, offset, addr, val);
+        offset += 1;
+    };
     let c = if cpu.p & FLAG_C != 0 { 0x80 } else { 0 };
     if val & 0x01 != 0 {
         cpu.p |= FLAG_C;
@@ -2949,6 +3153,10 @@ pub fn op_6f<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
         v
+    };
+    {
+        cpu.write(bus, ctx, offset, addr, val);
+        offset += 1;
     };
 
     let c = if cpu.p & FLAG_C != 0 { 0x80 } else { 0 };
@@ -3015,6 +3223,9 @@ pub fn op_71<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         page_cross = (a & 0xFF00) != (base & 0xFF00);
         a
     };
+    if page_cross {
+        offset += 1;
+    }
     let val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
@@ -3073,10 +3284,15 @@ pub fn op_73<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         page_cross = (a & 0xFF00) != (base & 0xFF00);
         a
     };
+    offset += 1;
     let mut val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
         v
+    };
+    {
+        cpu.write(bus, ctx, offset, addr, val);
+        offset += 1;
     };
 
     let c = if cpu.p & FLAG_C != 0 { 0x80 } else { 0 };
@@ -3114,6 +3330,7 @@ pub fn op_75<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         v
     }
     .wrapping_add(cpu.x) as u16;
+    offset += 1;
     let val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
@@ -3138,10 +3355,15 @@ pub fn op_76<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         v
     }
     .wrapping_add(cpu.x) as u16;
+    offset += 1;
     let mut val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
         v
+    };
+    {
+        cpu.write(bus, ctx, offset, addr, val);
+        offset += 1;
     };
     let c = if cpu.p & FLAG_C != 0 { 0x80 } else { 0 };
     if val & 0x01 != 0 {
@@ -3173,10 +3395,15 @@ pub fn op_77<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         v
     }
     .wrapping_add(cpu.x) as u16;
+    offset += 1;
     let mut val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
         v
+    };
+    {
+        cpu.write(bus, ctx, offset, addr, val);
+        offset += 1;
     };
 
     let c = if cpu.p & FLAG_C != 0 { 0x80 } else { 0 };
@@ -3219,6 +3446,9 @@ pub fn op_79<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         page_cross = (a & 0xFF00) != (base & 0xFF00);
         a
     };
+    if page_cross {
+        offset += 1;
+    }
     let val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
@@ -3256,10 +3486,15 @@ pub fn op_7b<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         page_cross = (a & 0xFF00) != (base & 0xFF00);
         a
     };
+    offset += 1;
     let mut val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
         v
+    };
+    {
+        cpu.write(bus, ctx, offset, addr, val);
+        offset += 1;
     };
 
     let c = if cpu.p & FLAG_C != 0 { 0x80 } else { 0 };
@@ -3313,6 +3548,9 @@ pub fn op_7d<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         page_cross = (a & 0xFF00) != (base & 0xFF00);
         a
     };
+    if page_cross {
+        offset += 1;
+    }
     let val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
@@ -3344,10 +3582,15 @@ pub fn op_7e<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         page_cross = (a & 0xFF00) != (base & 0xFF00);
         a
     };
+    offset += 1;
     let mut val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
         v
+    };
+    {
+        cpu.write(bus, ctx, offset, addr, val);
+        offset += 1;
     };
     let c = if cpu.p & FLAG_C != 0 { 0x80 } else { 0 };
     if val & 0x01 != 0 {
@@ -3383,10 +3626,15 @@ pub fn op_7f<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         page_cross = (a & 0xFF00) != (base & 0xFF00);
         a
     };
+    offset += 1;
     let mut val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
         v
+    };
+    {
+        cpu.write(bus, ctx, offset, addr, val);
+        offset += 1;
     };
 
     let c = if cpu.p & FLAG_C != 0 { 0x80 } else { 0 };
@@ -3440,6 +3688,7 @@ pub fn op_81<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         } as u16;
         (hi << 8) | lo
     };
+    offset += 1;
     {
         cpu.write(bus, ctx, offset, addr, cpu.a);
         offset += 1;
@@ -3491,6 +3740,7 @@ pub fn op_83<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         } as u16;
         (hi << 8) | lo
     };
+    offset += 1;
     {
         cpu.write(bus, ctx, offset, addr, cpu.a & cpu.x);
         offset += 1;
@@ -3785,6 +4035,7 @@ pub fn op_91<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         page_cross = (a & 0xFF00) != (base & 0xFF00);
         a
     };
+    offset += 1;
     {
         cpu.write(bus, ctx, offset, addr, cpu.a);
         offset += 1;
@@ -3839,6 +4090,7 @@ pub fn op_94<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         v
     }
     .wrapping_add(cpu.x) as u16;
+    offset += 1;
     {
         cpu.write(bus, ctx, offset, addr, cpu.y);
         offset += 1;
@@ -3861,6 +4113,7 @@ pub fn op_95<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         v
     }
     .wrapping_add(cpu.x) as u16;
+    offset += 1;
     {
         cpu.write(bus, ctx, offset, addr, cpu.a);
         offset += 1;
@@ -3883,6 +4136,7 @@ pub fn op_96<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         v
     }
     .wrapping_add(cpu.y) as u16;
+    offset += 1;
     {
         cpu.write(bus, ctx, offset, addr, cpu.x);
         offset += 1;
@@ -3905,6 +4159,7 @@ pub fn op_97<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         v
     }
     .wrapping_add(cpu.y) as u16;
+    offset += 1;
     {
         cpu.write(bus, ctx, offset, addr, cpu.a & cpu.x);
         offset += 1;
@@ -3946,6 +4201,7 @@ pub fn op_99<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         page_cross = (a & 0xFF00) != (base & 0xFF00);
         a
     };
+    offset += 1;
     {
         cpu.write(bus, ctx, offset, addr, cpu.a);
         offset += 1;
@@ -4018,6 +4274,7 @@ pub fn op_9d<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         page_cross = (a & 0xFF00) != (base & 0xFF00);
         a
     };
+    offset += 1;
     {
         cpu.write(bus, ctx, offset, addr, cpu.a);
         offset += 1;
@@ -4105,6 +4362,7 @@ pub fn op_a1<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         } as u16;
         (hi << 8) | lo
     };
+    offset += 1;
     let val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
@@ -4163,6 +4421,7 @@ pub fn op_a3<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         } as u16;
         (hi << 8) | lo
     };
+    offset += 1;
     let val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
@@ -4496,6 +4755,9 @@ pub fn op_b1<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         page_cross = (a & 0xFF00) != (base & 0xFF00);
         a
     };
+    if page_cross {
+        offset += 1;
+    }
     let val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
@@ -4555,6 +4817,9 @@ pub fn op_b3<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         page_cross = (a & 0xFF00) != (base & 0xFF00);
         a
     };
+    if page_cross {
+        offset += 1;
+    }
     let val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
@@ -4584,6 +4849,7 @@ pub fn op_b4<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         v
     }
     .wrapping_add(cpu.x) as u16;
+    offset += 1;
     let val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
@@ -4609,6 +4875,7 @@ pub fn op_b5<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         v
     }
     .wrapping_add(cpu.x) as u16;
+    offset += 1;
     let val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
@@ -4634,6 +4901,7 @@ pub fn op_b6<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         v
     }
     .wrapping_add(cpu.y) as u16;
+    offset += 1;
     let val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
@@ -4659,6 +4927,7 @@ pub fn op_b7<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         v
     }
     .wrapping_add(cpu.y) as u16;
+    offset += 1;
     let val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
@@ -4703,6 +4972,9 @@ pub fn op_b9<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         page_cross = (a & 0xFF00) != (base & 0xFF00);
         a
     };
+    if page_cross {
+        offset += 1;
+    }
     let val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
@@ -4766,6 +5038,9 @@ pub fn op_bc<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         page_cross = (a & 0xFF00) != (base & 0xFF00);
         a
     };
+    if page_cross {
+        offset += 1;
+    }
     let val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
@@ -4798,6 +5073,9 @@ pub fn op_bd<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         page_cross = (a & 0xFF00) != (base & 0xFF00);
         a
     };
+    if page_cross {
+        offset += 1;
+    }
     let val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
@@ -4830,6 +5108,9 @@ pub fn op_be<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         page_cross = (a & 0xFF00) != (base & 0xFF00);
         a
     };
+    if page_cross {
+        offset += 1;
+    }
     let val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
@@ -4862,6 +5143,9 @@ pub fn op_bf<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         page_cross = (a & 0xFF00) != (base & 0xFF00);
         a
     };
+    if page_cross {
+        offset += 1;
+    }
     let val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
@@ -4929,6 +5213,7 @@ pub fn op_c1<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         } as u16;
         (hi << 8) | lo
     };
+    offset += 1;
     let val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
@@ -4988,10 +5273,15 @@ pub fn op_c3<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         } as u16;
         (hi << 8) | lo
     };
+    offset += 1;
     let mut val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
         v
+    };
+    {
+        cpu.write(bus, ctx, offset, addr, val);
+        offset += 1;
     };
 
     val = val.wrapping_sub(1);
@@ -5078,6 +5368,10 @@ pub fn op_c6<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         offset += 1;
         v
     };
+    {
+        cpu.write(bus, ctx, offset, addr, val);
+        offset += 1;
+    };
     val = val.wrapping_sub(1);
     {
         cpu.write(bus, ctx, offset, addr, val);
@@ -5105,6 +5399,10 @@ pub fn op_c7<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
         v
+    };
+    {
+        cpu.write(bus, ctx, offset, addr, val);
+        offset += 1;
     };
 
     val = val.wrapping_sub(1);
@@ -5273,6 +5571,10 @@ pub fn op_ce<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         offset += 1;
         v
     };
+    {
+        cpu.write(bus, ctx, offset, addr, val);
+        offset += 1;
+    };
     val = val.wrapping_sub(1);
     {
         cpu.write(bus, ctx, offset, addr, val);
@@ -5300,6 +5602,10 @@ pub fn op_cf<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
         v
+    };
+    {
+        cpu.write(bus, ctx, offset, addr, val);
+        offset += 1;
     };
 
     val = val.wrapping_sub(1);
@@ -5366,6 +5672,9 @@ pub fn op_d1<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         page_cross = (a & 0xFF00) != (base & 0xFF00);
         a
     };
+    if page_cross {
+        offset += 1;
+    }
     let val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
@@ -5430,10 +5739,15 @@ pub fn op_d3<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         page_cross = (a & 0xFF00) != (base & 0xFF00);
         a
     };
+    offset += 1;
     let mut val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
         v
+    };
+    {
+        cpu.write(bus, ctx, offset, addr, val);
+        offset += 1;
     };
 
     val = val.wrapping_sub(1);
@@ -5471,6 +5785,7 @@ pub fn op_d5<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         v
     }
     .wrapping_add(cpu.x) as u16;
+    offset += 1;
     let val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
@@ -5501,10 +5816,15 @@ pub fn op_d6<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         v
     }
     .wrapping_add(cpu.x) as u16;
+    offset += 1;
     let mut val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
         v
+    };
+    {
+        cpu.write(bus, ctx, offset, addr, val);
+        offset += 1;
     };
     val = val.wrapping_sub(1);
     {
@@ -5530,10 +5850,15 @@ pub fn op_d7<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         v
     }
     .wrapping_add(cpu.x) as u16;
+    offset += 1;
     let mut val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
         v
+    };
+    {
+        cpu.write(bus, ctx, offset, addr, val);
+        offset += 1;
     };
 
     val = val.wrapping_sub(1);
@@ -5576,6 +5901,9 @@ pub fn op_d9<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         page_cross = (a & 0xFF00) != (base & 0xFF00);
         a
     };
+    if page_cross {
+        offset += 1;
+    }
     let val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
@@ -5619,10 +5947,15 @@ pub fn op_db<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         page_cross = (a & 0xFF00) != (base & 0xFF00);
         a
     };
+    offset += 1;
     let mut val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
         v
+    };
+    {
+        cpu.write(bus, ctx, offset, addr, val);
+        offset += 1;
     };
 
     val = val.wrapping_sub(1);
@@ -5676,6 +6009,9 @@ pub fn op_dd<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         page_cross = (a & 0xFF00) != (base & 0xFF00);
         a
     };
+    if page_cross {
+        offset += 1;
+    }
     let val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
@@ -5713,10 +6049,15 @@ pub fn op_de<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         page_cross = (a & 0xFF00) != (base & 0xFF00);
         a
     };
+    offset += 1;
     let mut val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
         v
+    };
+    {
+        cpu.write(bus, ctx, offset, addr, val);
+        offset += 1;
     };
     val = val.wrapping_sub(1);
     {
@@ -5746,10 +6087,15 @@ pub fn op_df<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         page_cross = (a & 0xFF00) != (base & 0xFF00);
         a
     };
+    offset += 1;
     let mut val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
         v
+    };
+    {
+        cpu.write(bus, ctx, offset, addr, val);
+        offset += 1;
     };
 
     val = val.wrapping_sub(1);
@@ -5812,6 +6158,7 @@ pub fn op_e1<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         } as u16;
         (hi << 8) | lo
     };
+    offset += 1;
     let val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
@@ -5865,10 +6212,15 @@ pub fn op_e3<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         } as u16;
         (hi << 8) | lo
     };
+    offset += 1;
     let mut val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
         v
+    };
+    {
+        cpu.write(bus, ctx, offset, addr, val);
+        offset += 1;
     };
 
     val = val.wrapping_add(1);
@@ -5947,6 +6299,10 @@ pub fn op_e6<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         offset += 1;
         v
     };
+    {
+        cpu.write(bus, ctx, offset, addr, val);
+        offset += 1;
+    };
     val = val.wrapping_add(1);
     {
         cpu.write(bus, ctx, offset, addr, val);
@@ -5974,6 +6330,10 @@ pub fn op_e7<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
         v
+    };
+    {
+        cpu.write(bus, ctx, offset, addr, val);
+        offset += 1;
     };
 
     val = val.wrapping_add(1);
@@ -6110,6 +6470,10 @@ pub fn op_ee<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         offset += 1;
         v
     };
+    {
+        cpu.write(bus, ctx, offset, addr, val);
+        offset += 1;
+    };
     val = val.wrapping_add(1);
     {
         cpu.write(bus, ctx, offset, addr, val);
@@ -6137,6 +6501,10 @@ pub fn op_ef<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
         v
+    };
+    {
+        cpu.write(bus, ctx, offset, addr, val);
+        offset += 1;
     };
 
     val = val.wrapping_add(1);
@@ -6201,6 +6569,9 @@ pub fn op_f1<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         page_cross = (a & 0xFF00) != (base & 0xFF00);
         a
     };
+    if page_cross {
+        offset += 1;
+    }
     let val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
@@ -6259,10 +6630,15 @@ pub fn op_f3<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         page_cross = (a & 0xFF00) != (base & 0xFF00);
         a
     };
+    offset += 1;
     let mut val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
         v
+    };
+    {
+        cpu.write(bus, ctx, offset, addr, val);
+        offset += 1;
     };
 
     val = val.wrapping_add(1);
@@ -6298,6 +6674,7 @@ pub fn op_f5<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         v
     }
     .wrapping_add(cpu.x) as u16;
+    offset += 1;
     let val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
@@ -6322,10 +6699,15 @@ pub fn op_f6<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         v
     }
     .wrapping_add(cpu.x) as u16;
+    offset += 1;
     let mut val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
         v
+    };
+    {
+        cpu.write(bus, ctx, offset, addr, val);
+        offset += 1;
     };
     val = val.wrapping_add(1);
     {
@@ -6351,10 +6733,15 @@ pub fn op_f7<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         v
     }
     .wrapping_add(cpu.x) as u16;
+    offset += 1;
     let mut val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
         v
+    };
+    {
+        cpu.write(bus, ctx, offset, addr, val);
+        offset += 1;
     };
 
     val = val.wrapping_add(1);
@@ -6395,6 +6782,9 @@ pub fn op_f9<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         page_cross = (a & 0xFF00) != (base & 0xFF00);
         a
     };
+    if page_cross {
+        offset += 1;
+    }
     let val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
@@ -6432,10 +6822,15 @@ pub fn op_fb<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         page_cross = (a & 0xFF00) != (base & 0xFF00);
         a
     };
+    offset += 1;
     let mut val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
         v
+    };
+    {
+        cpu.write(bus, ctx, offset, addr, val);
+        offset += 1;
     };
 
     val = val.wrapping_add(1);
@@ -6487,6 +6882,9 @@ pub fn op_fd<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         page_cross = (a & 0xFF00) != (base & 0xFF00);
         a
     };
+    if page_cross {
+        offset += 1;
+    }
     let val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
@@ -6518,10 +6916,15 @@ pub fn op_fe<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         page_cross = (a & 0xFF00) != (base & 0xFF00);
         a
     };
+    offset += 1;
     let mut val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
         v
+    };
+    {
+        cpu.write(bus, ctx, offset, addr, val);
+        offset += 1;
     };
     val = val.wrapping_add(1);
     {
@@ -6551,10 +6954,15 @@ pub fn op_ff<B: Bus>(cpu: &mut CPU, bus: &mut B, ctx: &mut <B as Bus>::Ctx) -> u
         page_cross = (a & 0xFF00) != (base & 0xFF00);
         a
     };
+    offset += 1;
     let mut val = {
         let v = cpu.read(bus, ctx, offset, addr);
         offset += 1;
         v
+    };
+    {
+        cpu.write(bus, ctx, offset, addr, val);
+        offset += 1;
     };
 
     val = val.wrapping_add(1);

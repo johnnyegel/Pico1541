@@ -237,17 +237,10 @@ impl<S: MagneticSurface> DriveMechanics<S> {
     #[link_section = ".core1_text"]
     #[inline(always)]
     fn evaluate_track_source(&mut self, master_clock: u32) {
-        let loaded_identifier = self.track_handle.get_active_track_identifier();
+        let stream = self.track_handle.get_active_track_buffer();
 
-        if self.current_identifier == loaded_identifier {
-            let length = self.track_handle.get_active_track_length() as u32;
-            if length > 0 {
-                let stream = self.track_handle.get_active_track_buffer();
-                self.surface.set_stream_source(stream, master_clock);
-            } else {
-                self.surface
-                    .set_stream_source(TrackBuffer::noise(), master_clock);
-            }
+        if self.current_identifier == stream.identifier && stream.length > 0 {
+            self.surface.set_stream_source(stream, master_clock);
         } else {
             self.surface
                 .set_stream_source(TrackBuffer::noise(), master_clock);

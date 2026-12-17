@@ -20,8 +20,11 @@ pub struct Via6522 {
     t1c: u16,
     t1l: u16,
     t1_pb7: bool,
+    t1_irq_armed: bool,
+    t1_reload_pending: bool,
     t2c: u16,
     t2l: u8,
+    t2_irq_armed: bool,
     sr: u8,
     acr: u8,
     pcr: u8,
@@ -236,6 +239,8 @@ impl Via6522 {
                 // T1C-H (starts T1)
                 self.t1l = (self.t1l & 0x00FF) | ((value as u16) << 8);
                 self.t1c = self.t1l;
+                self.t1_irq_armed = true;
+                self.t1_reload_pending = false;
                 self.active_mask |= Self::T1_ACTIVE;
                 self.ifr &= !0x40; // Clear T1 interrupt flag
                 self.update_irq();
@@ -251,6 +256,7 @@ impl Via6522 {
             0x09 => {
                 // T2C-H (starts T2)
                 self.t2c = ((value as u16) << 8) | (self.t2l as u16);
+                self.t2_irq_armed = true;
                 self.active_mask |= Self::T2_ACTIVE;
                 self.ifr &= !0x20; // Clear T2 interrupt flag
                 self.update_irq();
@@ -308,56 +314,74 @@ impl Via6522 {
 
     #[inline(always)]
     #[link_section = ".core1_text"]
+    fn tick_t1(&mut self, mut delta: u32) {
+        if self.t1_reload_pending {
+            self.t1c = self.t1l;
+            self.t1_reload_pending = false;
+            delta -= 1;
+            if delta == 0 {
+                return;
+            }
+        }
+
+        if (self.t1c as u32) < delta {
+            if (self.acr & 0x40) != 0 {
+                // Free-running mode: period is (t1l + 2) cycles (0 -> 0xFFFF [IFR] -> t1l)
+                self.ifr |= 0x40;
+                self.t1_pb7 = !self.t1_pb7;
+                let rem = delta - (self.t1c as u32);
+                let period = (self.t1l as u32) + 2;
+                let rem_mod = (rem - 1) % period;
+                if rem_mod == 0 {
+                    self.t1c = 0xFFFF;
+                    self.t1_reload_pending = true;
+                } else {
+                    self.t1c = self.t1l.wrapping_sub((rem_mod - 1) as u16);
+                }
+                self.update_irq();
+            } else {
+                // One-shot mode: fires IFR once, then continues decrementing freely forever
+                if self.t1_irq_armed {
+                    self.ifr |= 0x40;
+                    self.t1_pb7 = !self.t1_pb7;
+                    self.t1_irq_armed = false;
+                    self.update_irq();
+                }
+                self.t1c = self.t1c.wrapping_sub(delta as u16);
+            }
+        } else {
+            self.t1c -= delta as u16;
+        }
+    }
+
+    #[inline(always)]
+    #[link_section = ".core1_text"]
     pub fn tick_cycles(&mut self, delta: u32) {
         if delta == 0 || self.active_mask == 0 {
             return;
         }
-        let delta16 = delta as u16;
 
         match self.active_mask {
             1 => {
-                if self.t1c < delta16 {
-                    self.ifr |= 0x40;
-                    self.t1_pb7 = !self.t1_pb7;
-                    if (self.acr & 0x40) != 0 {
-                        self.t1c = self.t1l.wrapping_sub(delta16 - self.t1c - 1);
-                    } else {
-                        self.active_mask &= !Self::T1_ACTIVE;
-                        self.t1c = 0xFFFF;
-                    }
-                    self.update_irq();
-                } else {
-                    self.t1c -= delta16;
-                }
+                self.tick_t1(delta);
             }
             _ => {
                 // --- Timer 1 ---
                 if (self.active_mask & Self::T1_ACTIVE) != 0 {
-                    if self.t1c < delta16 {
-                        self.ifr |= 0x40;
-                        self.t1_pb7 = !self.t1_pb7;
-                        if (self.acr & 0x40) != 0 {
-                            let remainder = delta16 - self.t1c - 1;
-                            self.t1c = self.t1l.wrapping_sub(remainder);
-                        } else {
-                            self.active_mask &= !Self::T1_ACTIVE;
-                            self.t1c = 0xFFFF;
-                        }
-                        self.update_irq();
-                    } else {
-                        self.t1c -= delta16;
-                    }
+                    self.tick_t1(delta);
                 }
 
                 // --- Timer 2 ---
                 if (self.active_mask & Self::T2_ACTIVE) != 0 && (self.acr & 0x20) == 0 {
-                    if self.t2c < delta16 {
-                        self.ifr |= 0x20;
-                        self.active_mask &= !Self::T2_ACTIVE;
-                        self.update_irq();
-                        self.t2c = 0xFFFF;
+                    if (self.t2c as u32) < delta {
+                        if self.t2_irq_armed {
+                            self.ifr |= 0x20;
+                            self.t2_irq_armed = false;
+                            self.update_irq();
+                        }
+                        self.t2c = self.t2c.wrapping_sub(delta as u16);
                     } else {
-                        self.t2c -= delta16;
+                        self.t2c -= delta as u16;
                     }
                 }
 
@@ -566,7 +590,41 @@ mod tests {
         }
         assert!(via.ifr & 0x40 != 0);
         assert!(via.irq);
-        assert!(via.active_mask & Via6522::T1_ACTIVE == 0);
+        assert!(!via.t1_irq_armed);
+        assert_eq!(via.t1c(), 0xFFFF);
+        // Real 6522 keeps counting down in one-shot mode without re-arming IRQ
+        let _ = via.read(0x04); // Clear IFR
+        via.tick_cycles(1);
+        assert_eq!(via.t1c(), 0xFFFE);
+        assert_eq!(via.ifr & 0x40, 0);
+    }
+
+    #[test]
+    fn test_timer1_freerun_period_n_plus_2() {
+        let mut via = Via6522::new();
+        via.write(0x0B, 0x40); // Free-running T1
+        via.write(0x0E, 0xC0); // Enable T1 IRQ
+        via.write(0x04, 0x0A); // N = 10 -> period = 12
+        via.write(0x05, 0x00);
+
+        // First underflow at cycle 11 (N + 1)
+        for _ in 0..10 {
+            via.tick_cycles(1);
+            assert_eq!(via.ifr & 0x40, 0);
+        }
+        via.tick_cycles(1);
+        assert_ne!(via.ifr & 0x40, 0);
+        assert_eq!(via.t1c(), 0xFFFF);
+        let _ = via.read(0x04); // Clear IFR
+
+        // Cycle 12 reloads N=10, then 11 more cycles to next underflow (total 12 = N + 2)
+        for _ in 0..11 {
+            via.tick_cycles(1);
+            assert_eq!(via.ifr & 0x40, 0);
+        }
+        via.tick_cycles(1);
+        assert_ne!(via.ifr & 0x40, 0);
+        assert_eq!(via.t1c(), 0xFFFF);
     }
 
     #[test]
