@@ -286,3 +286,91 @@ fn test_virtual_directory_manager_fallback_to_storage() {
     });
 }
 
+#[test]
+fn test_reconcile_location_change_prevents_double_load_and_cursor_jump() {
+    use heapless::String;
+    use pico1541_common::DriveLocation;
+    use pico1541_manager::tasks::ui::browser::{reconcile_location_change, LocationSyncAction};
+
+    // Echo of our own folder navigation -> Ignore (no reload, no cursor jump!)
+    let same_dir = DriveLocation::VirtualDirectory {
+        path: String::try_from("/GAMES").unwrap(),
+        use_internal: false,
+    };
+    assert_eq!(
+        reconcile_location_change(&same_dir, false, "/GAMES", None),
+        LocationSyncAction::Ignore
+    );
+    // Case-insensitive match also ignored
+    assert_eq!(
+        reconcile_location_change(&same_dir, false, "/games", None),
+        LocationSyncAction::Ignore
+    );
+
+    // Same directory with a PRG mounted -> Ignore (keep * marker and cursor)
+    let mounted_prg = String::try_from("/GAMES/DEMO.PRG").unwrap();
+    assert_eq!(
+        reconcile_location_change(&same_dir, false, "/GAMES", Some(&mounted_prg)),
+        LocationSyncAction::Ignore
+    );
+
+    // Same directory after external C64 unmount of a D64 -> RefreshMount (clear *, keep cursor)
+    let mounted_d64 = String::try_from("/GAMES/ELITE.D64").unwrap();
+    assert_eq!(
+        reconcile_location_change(&same_dir, false, "/GAMES", Some(&mounted_d64)),
+        LocationSyncAction::RefreshMount {
+            mounted_file_path: None
+        }
+    );
+
+    // External C64 CD into a different directory -> ChangeDirectory
+    let other_dir = DriveLocation::VirtualDirectory {
+        path: String::try_from("/DEMOS").unwrap(),
+        use_internal: false,
+    };
+    assert_eq!(
+        reconcile_location_change(&other_dir, false, "/GAMES", None),
+        LocationSyncAction::ChangeDirectory {
+            new_path: String::try_from("/DEMOS").unwrap(),
+            mounted_file_path: None,
+        }
+    );
+
+    // Echo of our own D64 mount in current directory -> Ignore
+    let same_disk = DriveLocation::DiskImage {
+        path: mounted_d64.clone(),
+        use_internal: false,
+    };
+    assert_eq!(
+        reconcile_location_change(&same_disk, false, "/GAMES", Some(&mounted_d64)),
+        LocationSyncAction::Ignore
+    );
+
+    // External C64 mount of a D64 in the current directory -> RefreshMount
+    assert_eq!(
+        reconcile_location_change(&same_disk, false, "/GAMES", None),
+        LocationSyncAction::RefreshMount {
+            mounted_file_path: Some(mounted_d64.clone())
+        }
+    );
+
+    // External C64 mount of a D64 in a different directory -> ChangeDirectory
+    assert_eq!(
+        reconcile_location_change(&same_disk, false, "/DEMOS", None),
+        LocationSyncAction::ChangeDirectory {
+            new_path: String::try_from("/GAMES").unwrap(),
+            mounted_file_path: Some(mounted_d64),
+        }
+    );
+
+    // Root or switched storage -> ReturnToMainMenu
+    assert_eq!(
+        reconcile_location_change(&DriveLocation::Root, false, "/GAMES", None),
+        LocationSyncAction::ReturnToMainMenu
+    );
+    assert_eq!(
+        reconcile_location_change(&same_dir, true, "/files", None),
+        LocationSyncAction::ReturnToMainMenu
+    );
+}
+

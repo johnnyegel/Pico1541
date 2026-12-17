@@ -1,14 +1,16 @@
 use crate::driver::{DisplayDriver, FileStorageDriver, IndicatorDriver, RgbLedDriver};
 // Removed HardwareTestTask
-use crate::{InternalCommand, SettingsCommand, UiAction};
+use crate::{InternalCommand, MountPayload, SettingsCommand, UiAction, LOCATION_CHANGED};
 use core::str::FromStr;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+use embassy_sync::channel::{Receiver, Sender};
 use embassy_sync::mutex::Mutex;
+use embassy_time::{with_timeout, Duration, Timer};
+use embedded_io_async::Read;
 use heapless::String;
 use pico1541_common::snooper::SnooperConfig;
+use pico1541_common::sound::SoundSettings;
 use pico1541_common::DriveLocation;
-
-use embassy_sync::channel::{Receiver, Sender};
 
 pub mod boot;
 pub mod browser;
@@ -106,7 +108,8 @@ pub struct MainMenuTask<D, L, Ind, S, Internal: FileStorageDriver> {
     rom_name: String<32>,
     sys_clock_freq: u32,
     context: UiContext,
-    sound_settings: pico1541_common::sound::SoundSettings,
+    sound_settings: SoundSettings,
+    initial_location: Option<DriveLocation>,
 }
 
 #[allow(clippy::type_complexity)]
@@ -130,7 +133,7 @@ where
         rom_name: String<32>,
         sys_clock_freq: u32,
         context: UiContext,
-        sound_settings: pico1541_common::sound::SoundSettings,
+        sound_settings: SoundSettings,
     ) -> Self {
         Self {
             display,
@@ -148,6 +151,139 @@ where
             sys_clock_freq,
             context,
             sound_settings,
+            initial_location: None,
+        }
+    }
+
+    pub fn with_initial_location(mut self, location: DriveLocation) -> Self {
+        self.initial_location = Some(location);
+        self
+    }
+
+    async fn dir_exists(&mut self, path: &str, use_internal: bool) -> bool {
+        if use_internal {
+            self.internal.list_dir_range(path, 0, 1, |_| {}).await.is_ok()
+        } else {
+            self.storage.list_dir_range(path, 0, 1, |_| {}).await.is_ok()
+        }
+    }
+
+    async fn file_exists(&self, path: &str, use_internal: bool) -> bool {
+        let mut buf = [0u8; 1];
+        if use_internal {
+            let mut file = self.internal.open_file_handle(path);
+            file.read(&mut buf).await.is_ok()
+        } else {
+            let mut file = self.storage.open_file_handle(path);
+            file.read(&mut buf).await.is_ok()
+        }
+    }
+
+    async fn restore_initial_location(&mut self) -> PageState {
+        let Some(saved) = self.initial_location.take() else {
+            return PageState::MainMenu;
+        };
+
+        if saved.is_root() {
+            return PageState::MainMenu;
+        }
+
+        let use_internal = saved.use_internal();
+        if use_internal {
+            if !self.internal.is_available().await {
+                return PageState::MainMenu;
+            }
+        } else {
+            // Give SdMonitorTask a brief grace period if the SD card is still initializing.
+            let mut ready = self.storage.is_available().await;
+            for _ in 0..10 {
+                if ready {
+                    break;
+                }
+                Timer::after(Duration::from_millis(50)).await;
+                ready = self.storage.is_available().await;
+            }
+            if !ready {
+                #[cfg(feature = "defmt")]
+                defmt::info!("Boot restore skipped: SD card not available");
+                log::info!("Boot restore skipped: SD card not available");
+                return PageState::MainMenu;
+            }
+        }
+
+        let fallback_root = if use_internal { "/files" } else { "/" };
+
+        let payload = match saved {
+            DriveLocation::Root => return PageState::MainMenu,
+            DriveLocation::VirtualDirectory { path, use_internal } => {
+                if self.dir_exists(path.as_str(), use_internal).await {
+                    MountPayload::VirtualDirectory(path, use_internal)
+                } else {
+                    #[cfg(feature = "defmt")]
+                    defmt::warn!(
+                        "Saved directory '{}' no longer exists; falling back to '{}'",
+                        path.as_str(),
+                        fallback_root
+                    );
+                    log::warn!(
+                        "Saved directory '{}' no longer exists; falling back to '{}'",
+                        path.as_str(),
+                        fallback_root
+                    );
+                    MountPayload::VirtualDirectory(
+                        String::from_str(fallback_root).unwrap_or_default(),
+                        use_internal,
+                    )
+                }
+            }
+            DriveLocation::DiskImage { path, use_internal } => {
+                if self.file_exists(path.as_str(), use_internal).await {
+                    let p_str = path.as_str();
+                    let is_g64 =
+                        p_str.len() >= 4 && p_str[p_str.len() - 4..].eq_ignore_ascii_case(".g64");
+                    if is_g64 {
+                        MountPayload::G64(path, use_internal)
+                    } else {
+                        MountPayload::D64(path, use_internal)
+                    }
+                } else {
+                    let parent = parent_dir(path.as_str());
+                    let fallback = if self.dir_exists(parent, use_internal).await {
+                        parent
+                    } else {
+                        fallback_root
+                    };
+                    #[cfg(feature = "defmt")]
+                    defmt::warn!(
+                        "Saved disk image '{}' no longer exists; falling back to '{}'",
+                        path.as_str(),
+                        fallback
+                    );
+                    log::warn!(
+                        "Saved disk image '{}' no longer exists; falling back to '{}'",
+                        path.as_str(),
+                        fallback
+                    );
+                    MountPayload::VirtualDirectory(
+                        String::from_str(fallback).unwrap_or_default(),
+                        use_internal,
+                    )
+                }
+            }
+        };
+
+        #[cfg(feature = "defmt")]
+        defmt::info!("Restoring last location: {:?}", payload.path());
+        log::info!("Restoring last location: {}", payload.path());
+
+        LOCATION_CHANGED.reset();
+        let _ = self.context.cmd_tx.send(InternalCommand::Mount(payload)).await;
+        let _ = with_timeout(Duration::from_millis(200), LOCATION_CHANGED.wait()).await;
+
+        if use_internal {
+            PageState::InternalMenu
+        } else {
+            PageState::SdCardMenu
         }
     }
 
@@ -183,14 +319,18 @@ where
 
             state = match state {
                 PageState::BootScreen => {
-                    let _ = self.context.cmd_tx.try_send(crate::InternalCommand::Unmount);
-                    boot::run_boot_screen(
+                    let _ = boot::run_boot_screen(
                         &mut self.display,
                         &mut self.leds,
                         self.config,
                         &self.rom_name,
                     )
-                    .await
+                    .await;
+                    let next = self.restore_initial_location().await;
+                    if next == PageState::MainMenu {
+                        let _ = self.context.cmd_tx.try_send(InternalCommand::Unmount);
+                    }
+                    next
                 }
                 PageState::MainMenu => {
                     home::run_main_menu(

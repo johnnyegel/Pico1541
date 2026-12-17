@@ -240,6 +240,7 @@ async fn main(spawner: Spawner) {
     let mut rom_name = heapless::String::<32>::new();
     let _ = rom_name.push_str("-- Not available --");
     let mut sound_settings = pico1541_common::sound::SoundSettings::default();
+    let mut last_location = DriveLocation::Root;
 
     fs_storage_inst = match littlefs_rust::Filesystem::mount(fs_storage_inst, littlefs_config()) {
         Ok(fs) => {
@@ -253,6 +254,13 @@ async fn main(spawner: Spawner) {
                 if let Some(loaded) = pico1541_common::sound::SoundSettings::from_bytes(&data) {
                     sound_settings = loaded;
                     info!("Loaded Sound Settings: {:?}", sound_settings);
+                }
+            }
+
+            if let Ok(data) = fs.read_to_vec("/settings/last_location.dat") {
+                if let Some(loaded) = DriveLocation::from_bytes(&data) {
+                    last_location = loaded;
+                    info!("Loaded Last Location: {:?}", last_location);
                 }
             }
 
@@ -410,6 +418,7 @@ async fn main(spawner: Spawner) {
             pico1541_rp_common::tasks::RomBufferPtr(core::ptr::addr_of_mut!(ROM_BUFFER)),
             &SNOOPER_CONFIG,
             pico1541_manager::SETTINGS_CHANNEL.receiver(),
+            last_location.clone(),
         )
         .unwrap(),
     );
@@ -420,6 +429,7 @@ async fn main(spawner: Spawner) {
         rom_name,
         manager_handle,
         sound_settings,
+        last_location,
     )
     .await;
 }
@@ -539,6 +549,7 @@ async fn core0_init_task(
     rom_name: heapless::String<32>,
     manager_handle: ManagerHandle,
     sound_settings: pico1541_common::sound::SoundSettings,
+    last_location: DriveLocation,
 ) {
     info!("core0_init_task started!");
 
@@ -628,7 +639,8 @@ async fn core0_init_task(
         &CURRENT_LOCATION,
         &MOTOR_STATE,
         CMD_CHANNEL.receiver(),
-    );
+    )
+    .with_settings_tx(SETTINGS_CHANNEL.sender());
 
     let ui_context = UiContext {
         action_rx: ACTION_CHANNEL.receiver(),
@@ -648,7 +660,8 @@ async fn core0_init_task(
         SYSTEM_CLOCK_FREQ,
         ui_context,
         sound_settings,
-    );
+    )
+    .with_initial_location(last_location);
 
     spawner.spawn(menu_run(main_menu_task).unwrap());
     spawner.spawn(keyboard_run(keyboard_task).unwrap());

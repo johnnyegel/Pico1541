@@ -648,7 +648,8 @@ fn last_segment(path: &str) -> &str {
     }
 }
 
-use embassy_sync::channel::Receiver;
+use crate::SettingsCommand;
+use embassy_sync::channel::{Receiver, Sender};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CachedChildEntry {
@@ -698,6 +699,7 @@ pub struct MountControllerTask {
     location: &'static Mutex<CriticalSectionRawMutex, DriveLocation>,
     motor_state: &'static AtomicBool,
     cmd_rx: Receiver<'static, CriticalSectionRawMutex, crate::InternalCommand, 32>,
+    settings_tx: Option<Sender<'static, CriticalSectionRawMutex, SettingsCommand, 8>>,
 }
 
 impl MountControllerTask {
@@ -710,7 +712,16 @@ impl MountControllerTask {
             location,
             motor_state,
             cmd_rx,
+            settings_tx: None,
         }
+    }
+
+    pub fn with_settings_tx(
+        mut self,
+        settings_tx: Sender<'static, CriticalSectionRawMutex, SettingsCommand, 8>,
+    ) -> Self {
+        self.settings_tx = Some(settings_tx);
+        self
     }
 
     pub fn current_page(&self) -> usize {
@@ -723,9 +734,19 @@ impl MountControllerTask {
             !matches!(new_loc, DriveLocation::DiskImage { .. }),
             Ordering::Release,
         );
-        *self.location.lock().await = new_loc;
+        let changed = {
+            let mut guard = self.location.lock().await;
+            let changed = *guard != new_loc;
+            *guard = new_loc.clone();
+            changed
+        };
         TRACK_CACHE_WAKE.signal(());
         crate::LOCATION_CHANGED.signal(());
+        if changed {
+            if let Some(tx) = &self.settings_tx {
+                let _ = tx.try_send(SettingsCommand::SaveLastLocation(new_loc));
+            }
+        }
     }
 
     pub async fn run(&mut self) {

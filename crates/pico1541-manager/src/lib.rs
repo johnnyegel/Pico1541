@@ -4,6 +4,8 @@
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
 use embassy_sync::signal::Signal;
+use pico1541_common::sound::SoundSettings;
+use pico1541_common::DriveLocation;
 
 pub mod driver;
 pub mod formats;
@@ -146,7 +148,8 @@ pub enum SettingsCommand {
     InstallRomChunk(heapless::Vec<u8, 256>),
     InstallRomFinish,
     LoadRomToMemory(heapless::String<32>),
-    SaveSoundSettings(pico1541_common::sound::SoundSettings),
+    SaveSoundSettings(SoundSettings),
+    SaveLastLocation(DriveLocation),
 }
 pub static SETTINGS_CHANNEL: Channel<CriticalSectionRawMutex, SettingsCommand, 8> = Channel::new();
 

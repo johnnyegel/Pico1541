@@ -28,3 +28,50 @@ fn test_drive_location_variants_and_helpers() {
     assert!(!img.use_internal());
     assert_ne!(img, vdir);
 }
+
+#[test]
+fn test_drive_location_serialization_roundtrip() {
+    let cases = [
+        DriveLocation::Root,
+        DriveLocation::VirtualDirectory {
+            path: String::try_from("/").unwrap(),
+            use_internal: false,
+        },
+        DriveLocation::VirtualDirectory {
+            path: String::try_from("/files/demos").unwrap(),
+            use_internal: true,
+        },
+        DriveLocation::DiskImage {
+            path: String::try_from("/GAMES/ELITE.D64").unwrap(),
+            use_internal: false,
+        },
+        DriveLocation::DiskImage {
+            path: String::try_from("/files/test.g64").unwrap(),
+            use_internal: true,
+        },
+    ];
+
+    for case in cases {
+        let bytes = case.to_bytes();
+        let decoded = DriveLocation::from_bytes(&bytes).expect("roundtrip should decode");
+        assert_eq!(decoded, case);
+    }
+}
+
+#[test]
+fn test_drive_location_deserialization_invalid() {
+    // Too short
+    assert_eq!(DriveLocation::from_bytes(&[]), None);
+    assert_eq!(DriveLocation::from_bytes(&[1, 0, 0]), None);
+    // Unknown version
+    assert_eq!(DriveLocation::from_bytes(&[99, 0, 0, 0]), None);
+    // Unknown kind
+    assert_eq!(DriveLocation::from_bytes(&[1, 9, 0, 0]), None);
+    // Non-root with empty path
+    assert_eq!(DriveLocation::from_bytes(&[1, 1, 0, 0]), None);
+    assert_eq!(DriveLocation::from_bytes(&[1, 2, 0, 0]), None);
+    // Truncated path
+    assert_eq!(DriveLocation::from_bytes(&[1, 1, 0, 5, b'/', b'a']), None);
+    // Invalid UTF-8
+    assert_eq!(DriveLocation::from_bytes(&[1, 1, 0, 2, 0xFF, 0xFE]), None);
+}

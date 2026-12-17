@@ -1,4 +1,6 @@
 use crate::formats::Error;
+use pico1541_common::sound::SoundSettings;
+use pico1541_common::DriveLocation;
 
 pub mod file_storage;
 
@@ -20,7 +22,8 @@ pub trait SettingsDriver {
     async fn install_rom_chunk(&mut self, data: &[u8]);
     async fn install_rom_finish(&mut self);
     async fn load_rom_to_memory(&mut self, name: &str);
-    async fn save_sound_settings(&mut self, _settings: &pico1541_common::sound::SoundSettings) {}
+    async fn save_sound_settings(&mut self, _settings: &SoundSettings) {}
+    async fn save_last_location(&mut self, _location: &DriveLocation) {}
 }
 
 #[derive(Clone, Copy, Debug)]

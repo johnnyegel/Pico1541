@@ -8,6 +8,7 @@ use crate::tasks::ui::virtual_directory::VirtualDirectoryManager;
 use crate::{InternalCommand, MountPayload};
 use core::fmt::Write as _;
 use core::str::{from_utf8, FromStr};
+use embassy_futures::yield_now;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::{Receiver, Sender};
 use embassy_time::{Duration, Timer};
@@ -43,6 +44,84 @@ where
 
 pub fn is_mounted(item_path: &str, mounted_path: Option<&String<128>>) -> bool {
     mounted_path.map_or(false, |m| m.as_str().eq_ignore_ascii_case(item_path))
+}
+
+fn is_disk_image_path(path: &str) -> bool {
+    let len = path.len();
+    len >= 4
+        && (path[len - 4..].eq_ignore_ascii_case(".d64")
+            || path[len - 4..].eq_ignore_ascii_case(".g64"))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LocationSyncAction {
+    /// Location already matches UI state; stay in the current menu without reloading or moving cursor.
+    Ignore,
+    /// Leave the file browser and return to MainMenu (e.g. Root or switched storage).
+    ReturnToMainMenu,
+    /// Same directory, only the mounted file indicator changed; reload labels while keeping cursor/scroll.
+    RefreshMount {
+        mounted_file_path: Option<String<128>>,
+    },
+    /// Directory changed externally (e.g. C64 `CD:`); reload new directory at cursor 0.
+    ChangeDirectory {
+        new_path: String<128>,
+        mounted_file_path: Option<String<128>>,
+    },
+}
+
+pub fn reconcile_location_change(
+    loc: &DriveLocation,
+    use_internal: bool,
+    current_path: &str,
+    mounted_file_path: Option<&String<128>>,
+) -> LocationSyncAction {
+    match loc {
+        DriveLocation::Root => LocationSyncAction::ReturnToMainMenu,
+        DriveLocation::VirtualDirectory {
+            path,
+            use_internal: loc_internal,
+        } => {
+            if *loc_internal != use_internal {
+                return LocationSyncAction::ReturnToMainMenu;
+            }
+            if !path.as_str().eq_ignore_ascii_case(current_path) {
+                return LocationSyncAction::ChangeDirectory {
+                    new_path: path.clone(),
+                    mounted_file_path: None,
+                };
+            }
+            if mounted_file_path.is_some_and(|m| is_disk_image_path(m.as_str())) {
+                LocationSyncAction::RefreshMount {
+                    mounted_file_path: None,
+                }
+            } else {
+                LocationSyncAction::Ignore
+            }
+        }
+        DriveLocation::DiskImage {
+            path,
+            use_internal: loc_internal,
+        } => {
+            if *loc_internal != use_internal {
+                return LocationSyncAction::ReturnToMainMenu;
+            }
+            let parent = parent_dir(path.as_str());
+            if !parent.eq_ignore_ascii_case(current_path) {
+                return LocationSyncAction::ChangeDirectory {
+                    new_path: String::from_str(parent).unwrap_or_default(),
+                    mounted_file_path: Some(path.clone()),
+                };
+            }
+            if is_mounted(path.as_str(), mounted_file_path) {
+                LocationSyncAction::Ignore
+            } else {
+                LocationSyncAction::RefreshMount {
+                    mounted_file_path: Some(path.clone()),
+                }
+            }
+        }
+    }
 }
 
 pub fn format_menu_block(
@@ -84,7 +163,8 @@ where
     let mut scroll_offset: usize = 0;
     let mut cursor_stack = Vec::<(usize, usize), 32>::new();
 
-    loop {
+    // Sync initial directory/mount state once on entry from the shared DriveLocation.
+    {
         let current_path_ptr = if use_internal {
             &mut *ctx.internal_path
         } else if title == "SD Card" {
@@ -93,26 +173,41 @@ where
             &mut *ctx.usb_path
         };
 
-        {
-            let loc = ctx.location.lock().await.clone();
-            match loc {
-                DriveLocation::Root => return PageState::MainMenu,
-                DriveLocation::VirtualDirectory { path, use_internal: loc_internal } => {
-                    if loc_internal != use_internal {
-                        return PageState::MainMenu;
-                    }
-                    *current_path_ptr = path;
+        let loc = ctx.location.lock().await.clone();
+        match loc {
+            DriveLocation::Root => return PageState::MainMenu,
+            DriveLocation::VirtualDirectory {
+                path,
+                use_internal: loc_internal,
+            } => {
+                if loc_internal != use_internal {
+                    return PageState::MainMenu;
                 }
-                DriveLocation::DiskImage { path, use_internal: loc_internal } => {
-                    if loc_internal != use_internal {
-                        return PageState::MainMenu;
-                    }
-                    let parent = parent_dir(path.as_str());
-                    *current_path_ptr = String::from_str(parent).unwrap_or_default();
-                    *ctx.mounted_file_path = Some(path);
+                *current_path_ptr = path;
+                *ctx.mounted_file_path = None;
+            }
+            DriveLocation::DiskImage {
+                path,
+                use_internal: loc_internal,
+            } => {
+                if loc_internal != use_internal {
+                    return PageState::MainMenu;
                 }
+                let parent = parent_dir(path.as_str());
+                *current_path_ptr = String::from_str(parent).unwrap_or_default();
+                *ctx.mounted_file_path = Some(path);
             }
         }
+    }
+
+    loop {
+        let current_path_ptr = if use_internal {
+            &mut *ctx.internal_path
+        } else if title == "SD Card" {
+            &mut *ctx.sd_path
+        } else {
+            &mut *ctx.usb_path
+        };
 
         let dir_name = {
             let path_str = current_path_ptr.as_str();
@@ -217,6 +312,7 @@ where
                             let _ = ctx.context.cmd_tx.send(InternalCommand::Mount(
                                 MountPayload::VirtualDirectory(parent_path, use_internal),
                             )).await;
+                            yield_now().await;
                             break;
                         }
                     }
@@ -232,36 +328,24 @@ where
                     }
                     MenuEvent::LocationChanged => {
                         let loc = ctx.location.lock().await.clone();
-                        match loc {
-                            DriveLocation::Root => {
-                                return PageState::MainMenu;
-                            }
-                            DriveLocation::VirtualDirectory {
-                                ref path,
-                                use_internal: loc_internal,
-                            } => {
-                                if loc_internal != use_internal {
-                                    return PageState::MainMenu;
-                                }
-                                if !path.as_str().eq_ignore_ascii_case(manager.current_path.as_str()) {
-                                    *manager.current_path = path.clone();
-                                    cursor_stack.clear();
-                                }
-                                cursor = 0;
-                                scroll_offset = 0;
-                                *ctx.mounted_file_path = None;
+                        match reconcile_location_change(
+                            &loc,
+                            use_internal,
+                            manager.current_path.as_str(),
+                            ctx.mounted_file_path.as_ref(),
+                        ) {
+                            LocationSyncAction::Ignore => continue,
+                            LocationSyncAction::ReturnToMainMenu => return PageState::MainMenu,
+                            LocationSyncAction::RefreshMount { mounted_file_path } => {
+                                *ctx.mounted_file_path = mounted_file_path;
                                 break;
                             }
-                            DriveLocation::DiskImage {
-                                ref path,
-                                use_internal: loc_internal,
+                            LocationSyncAction::ChangeDirectory {
+                                new_path,
+                                mounted_file_path,
                             } => {
-                                if loc_internal != use_internal {
-                                    return PageState::MainMenu;
-                                }
-                                let parent = parent_dir(path.as_str());
-                                *manager.current_path = String::from_str(parent).unwrap_or_default();
-                                *ctx.mounted_file_path = Some(path.clone());
+                                *manager.current_path = new_path;
+                                *ctx.mounted_file_path = mounted_file_path;
                                 cursor = 0;
                                 scroll_offset = 0;
                                 cursor_stack.clear();
@@ -341,6 +425,21 @@ where
                         }
                     }
                 }
+                MenuEvent::LocationChanged => {
+                    let loc = ctx.location.lock().await.clone();
+                    if matches!(
+                        reconcile_location_change(
+                            &loc,
+                            use_internal,
+                            manager.current_path.as_str(),
+                            ctx.mounted_file_path.as_ref(),
+                        ),
+                        LocationSyncAction::Ignore
+                    ) {
+                        continue;
+                    }
+                    break MenuEvent::LocationChanged;
+                }
                 other => break other,
             }
         };
@@ -392,6 +491,7 @@ where
                     let _ = ctx.context.cmd_tx.send(InternalCommand::Mount(
                         MountPayload::VirtualDirectory(new_path, use_internal),
                     )).await;
+                    yield_now().await;
                 } else {
                     let filename = selected_name;
                     let full_path = join_path(manager.current_path.as_str(), filename);
@@ -403,6 +503,7 @@ where
                                 use_internal,
                             )))
                             .await;
+                        yield_now().await;
                         *ctx.mounted_file_path = None;
                         continue;
                     }
@@ -451,6 +552,7 @@ where
                                 manager.use_internal,
                             )))
                             .await;
+                        yield_now().await;
                         *ctx.mounted_file_path = Some(full_path);
                     } else if is_g64 {
                         #[cfg(feature = "defmt")]
@@ -461,6 +563,7 @@ where
                                 manager.use_internal,
                             )))
                             .await;
+                        yield_now().await;
                         *ctx.mounted_file_path = Some(full_path);
                     } else {
                         // Non-image file (PRG, SEQ, …) — mount as single-file virtual disk.
@@ -474,6 +577,7 @@ where
                                 manager.use_internal,
                             )))
                             .await;
+                        yield_now().await;
                         *ctx.mounted_file_path = Some(full_path);
                     }
                 }
@@ -504,6 +608,7 @@ where
                 let _ = ctx.context.cmd_tx.send(InternalCommand::Mount(
                     MountPayload::VirtualDirectory(parent_path, use_internal),
                 )).await;
+                yield_now().await;
             }
             MenuEvent::Home => {
                 if ctx.context.cmd_tx
@@ -518,42 +623,26 @@ where
             }
             MenuEvent::LocationChanged => {
                 let loc = ctx.location.lock().await.clone();
-                match loc {
-                    DriveLocation::Root => {
-                        return PageState::MainMenu;
+                match reconcile_location_change(
+                    &loc,
+                    use_internal,
+                    manager.current_path.as_str(),
+                    ctx.mounted_file_path.as_ref(),
+                ) {
+                    LocationSyncAction::Ignore => {}
+                    LocationSyncAction::ReturnToMainMenu => return PageState::MainMenu,
+                    LocationSyncAction::RefreshMount { mounted_file_path } => {
+                        *ctx.mounted_file_path = mounted_file_path;
                     }
-                    DriveLocation::VirtualDirectory {
-                        ref path,
-                        use_internal: loc_internal,
+                    LocationSyncAction::ChangeDirectory {
+                        new_path,
+                        mounted_file_path,
                     } => {
-                        if loc_internal != use_internal {
-                            return PageState::MainMenu;
-                        }
-                        if !path.as_str().eq_ignore_ascii_case(manager.current_path.as_str()) {
-                            *manager.current_path = path.clone();
-                            cursor_stack.clear();
-                        }
+                        *manager.current_path = new_path;
+                        *ctx.mounted_file_path = mounted_file_path;
                         cursor = 0;
                         scroll_offset = 0;
-                        *ctx.mounted_file_path = None;
-                        continue;
-                    }
-                    DriveLocation::DiskImage {
-                        ref path,
-                        use_internal: loc_internal,
-                    } => {
-                        if loc_internal != use_internal {
-                            return PageState::MainMenu;
-                        }
-                        let parent = parent_dir(path.as_str());
-                        if !parent.eq_ignore_ascii_case(manager.current_path.as_str()) {
-                            *manager.current_path = String::from_str(parent).unwrap_or_default();
-                            cursor = 0;
-                            scroll_offset = 0;
-                            cursor_stack.clear();
-                        }
-                        *ctx.mounted_file_path = Some(path.clone());
-                        continue;
+                        cursor_stack.clear();
                     }
                 }
             }

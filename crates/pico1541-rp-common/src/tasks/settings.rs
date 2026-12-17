@@ -2,31 +2,94 @@ use crate::flash_storage::{littlefs_config, FlashStorage};
 use defmt::{error, info};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Receiver;
+use embassy_time::{with_timeout, Duration, Timer};
 use littlefs_rust::{Filesystem, OpenFlags};
+use pico1541_common::snooper::SnooperConfig;
+use pico1541_common::DriveLocation;
 use pico1541_manager::SettingsCommand;
+use portable_atomic::Ordering;
 
 #[derive(Clone, Copy)]
 pub struct RomBufferPtr(pub *mut [u8; 16384]);
 unsafe impl Send for RomBufferPtr {}
 
+fn write_last_location(
+    flash_storage: FlashStorage<'static>,
+    location: &DriveLocation,
+) -> FlashStorage<'static> {
+    let config = littlefs_config();
+    match Filesystem::mount(flash_storage, config) {
+        Ok(fs) => {
+            let _ = fs.mkdir("/settings");
+            if let Ok(file) = fs.open(
+                "/settings/last_location.dat",
+                OpenFlags::WRITE | OpenFlags::CREATE | OpenFlags::TRUNC,
+            ) {
+                let bytes = location.to_bytes();
+                let _ = file.write(&bytes);
+                let _ = file.sync();
+                info!("Successfully wrote /settings/last_location.dat: {:?}", location);
+            }
+            fs.unmount().unwrap()
+        }
+        Err((_, storage)) => {
+            error!("settings_save_task: failed to mount LittleFS");
+            storage
+        }
+    }
+}
+
 #[embassy_executor::task]
 pub async fn settings_save_task(
     mut flash_storage: FlashStorage<'static>,
     rom_buffer: RomBufferPtr,
-    snooper_config: &'static pico1541_common::snooper::SnooperConfig,
+    snooper_config: &'static SnooperConfig,
     rx: Receiver<'static, CriticalSectionRawMutex, SettingsCommand, 8>,
+    initial_location: DriveLocation,
 ) {
+    let mut last_saved_location = initial_location;
+    let mut deferred_cmd: Option<SettingsCommand> = None;
+
     loop {
-        let cmd = rx.receive().await;
+        let cmd = match deferred_cmd.take() {
+            Some(c) => c,
+            None => rx.receive().await,
+        };
+
+        // Debounce rapid directory/mount navigation so we only halt Core 1 and
+        // write flash once the user settles on a location.
+        if let SettingsCommand::SaveLastLocation(mut pending_loc) = cmd {
+            loop {
+                match with_timeout(Duration::from_millis(500), rx.receive()).await {
+                    Ok(SettingsCommand::SaveLastLocation(newer_loc)) => {
+                        pending_loc = newer_loc;
+                    }
+                    Ok(other_cmd) => {
+                        deferred_cmd = Some(other_cmd);
+                        break;
+                    }
+                    Err(_) => break,
+                }
+            }
+
+            if pending_loc == last_saved_location {
+                continue;
+            }
+
+            snooper_config.halt_emulator.store(true, Ordering::Relaxed);
+            Timer::after(Duration::from_millis(50)).await;
+            flash_storage = write_last_location(flash_storage, &pending_loc);
+            last_saved_location = pending_loc;
+            snooper_config.halt_emulator.store(false, Ordering::Relaxed);
+            continue;
+        }
 
         let config = littlefs_config();
 
-        snooper_config
-            .halt_emulator
-            .store(true, portable_atomic::Ordering::Relaxed);
+        snooper_config.halt_emulator.store(true, Ordering::Relaxed);
 
         // Wait for emulation loop to completely stop memory accesses
-        embassy_time::Timer::after(embassy_time::Duration::from_millis(50)).await;
+        Timer::after(Duration::from_millis(50)).await;
 
         match cmd {
             SettingsCommand::SaveDriveId(id) => match Filesystem::mount(flash_storage, config) {

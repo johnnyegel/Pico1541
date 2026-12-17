@@ -2,6 +2,7 @@ use super::PageState;
 use crate::driver::{DisplayDriver, FileStorageDriver};
 use crate::tasks::menu::{Menu, MenuEvent};
 use core::str::FromStr;
+use embassy_futures::yield_now;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::mutex::Mutex;
 use heapless::{String, Vec};
@@ -56,6 +57,7 @@ where
                             let _ = context.cmd_tx.send(crate::InternalCommand::Mount(
                                 crate::MountPayload::VirtualDirectory(path, true),
                             )).await;
+                            yield_now().await;
                             return PageState::InternalMenu;
                         }
                     }
@@ -65,6 +67,7 @@ where
                             let _ = context.cmd_tx.send(crate::InternalCommand::Mount(
                                 crate::MountPayload::VirtualDirectory(path, false),
                             )).await;
+                            yield_now().await;
                             return PageState::SdCardMenu;
                         }
                     }
