@@ -1,12 +1,25 @@
 use embassy_rp::flash::{Blocking, Flash};
 use embassy_rp::peripherals::FLASH;
 use embedded_storage::nor_flash::{NorFlash, ReadNorFlash};
-use littlefs_rust::Error;
-use littlefs_rust::Storage;
+use littlefs_rust::{Config, Error, Storage};
 
-// The RP2040 has 2MB of flash. We reserved 512KB at the end of flash.
+// RP2350 Pico 2 has 4MB of flash. We reserve 2MB for the internal LittleFS store starting at 1536KB.
 pub const FS_OFFSET: usize = 1536 * 1024;
 pub const FLASH_SECTOR_SIZE: usize = 4096;
+pub const FS_BLOCK_COUNT: u32 = 512; // 512 blocks * 4KB = 2048 KB (2 MB)
+pub const FS_READ_SIZE: u32 = 256;
+pub const FS_PROG_SIZE: u32 = 256;
+pub const FS_CACHE_SIZE: u32 = 256;
+pub const FS_LOOKAHEAD_SIZE: u32 = 32;
+
+pub fn littlefs_config() -> Config {
+    let mut config = Config::new(FLASH_SECTOR_SIZE as u32, FS_BLOCK_COUNT);
+    config.read_size = FS_READ_SIZE;
+    config.prog_size = FS_PROG_SIZE;
+    config.cache_size = FS_CACHE_SIZE;
+    config.lookahead_size = FS_LOOKAHEAD_SIZE;
+    config
+}
 
 pub struct FlashStorage<'d, const FLASH_SIZE: usize = { 4 * 1024 * 1024 }> {
     flash: Flash<'d, FLASH, Blocking, FLASH_SIZE>,

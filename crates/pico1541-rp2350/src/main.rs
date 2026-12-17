@@ -76,7 +76,7 @@ static DUAL_CORE_BUFFER: DualCoreTrackBuffer =
 #[allow(unused_imports)]
 use pico1541_rp_common::storage_manager::*;
 
-use pico1541_rp_common::flash_storage::FlashStorage;
+use pico1541_rp_common::flash_storage::{littlefs_config, FlashStorage};
 use pico1541_rp_common::littlefs_storage::LittleFsStorage;
 
 // Hardware DMA Channel Allocation Map:
@@ -201,28 +201,22 @@ async fn main(spawner: Spawner) {
     >::new_blocking(p.FLASH);
     let fs_storage_inst = FlashStorage::new(flash_driver);
 
-    fn fs_config() -> littlefs_rust::Config {
-        let mut config = littlefs_rust::Config::new(4096, 512); // 512 blocks * 4KB = 2048 KB (2 MB)
-        config.read_size = 256;
-        config.prog_size = 256;
-        config.cache_size = 256;
-        config.lookahead_size = 32;
-        config
-    }
-
     // Attempt to mount LittleFS, if it fails format it
-    let mut fs_storage_inst = match littlefs_rust::Filesystem::mount(fs_storage_inst, fs_config()) {
-        Ok(fs) => fs
-            .unmount()
-            .unwrap_or_else(|e| panic!("failed to unmount: {:?}", e)),
-        Err((_, mut fs_storage)) => {
-            info!("Formatting LittleFS...");
-            if let Err(_e) = littlefs_rust::Filesystem::format(&mut fs_storage, &fs_config()) {
-                error!("Failed to format LittleFS!");
+    let mut fs_storage_inst =
+        match littlefs_rust::Filesystem::mount(fs_storage_inst, littlefs_config()) {
+            Ok(fs) => fs
+                .unmount()
+                .unwrap_or_else(|e| panic!("failed to unmount: {:?}", e)),
+            Err((_, mut fs_storage)) => {
+                info!("Formatting LittleFS...");
+                if let Err(_e) =
+                    littlefs_rust::Filesystem::format(&mut fs_storage, &littlefs_config())
+                {
+                    error!("Failed to format LittleFS!");
+                }
+                fs_storage
             }
-            fs_storage
-        }
-    };
+        };
 
     // Read Settings and Load ROM
     let mut drive_id = DEFAULT_DRIVE_ID;
@@ -230,7 +224,7 @@ async fn main(spawner: Spawner) {
     let _ = rom_name.push_str("-- Not available --");
     let mut sound_settings = pico1541_common::sound::SoundSettings::default();
 
-    fs_storage_inst = match littlefs_rust::Filesystem::mount(fs_storage_inst, fs_config()) {
+    fs_storage_inst = match littlefs_rust::Filesystem::mount(fs_storage_inst, littlefs_config()) {
         Ok(fs) => {
             if let Ok(data) = fs.read_to_vec("/settings.dat") {
                 if data.len() == 1 {

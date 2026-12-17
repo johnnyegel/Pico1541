@@ -1,8 +1,9 @@
-use crate::flash_storage::FlashStorage;
-use littlefs_rust::{Config, Filesystem, OpenFlags};
-use pico1541_manager::SettingsCommand;
+use crate::flash_storage::{littlefs_config, FlashStorage};
+use defmt::{error, info};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Receiver;
+use littlefs_rust::{Filesystem, OpenFlags};
+use pico1541_manager::SettingsCommand;
 
 #[derive(Clone, Copy)]
 pub struct RomBufferPtr(pub *mut [u8; 16384]);
@@ -18,11 +19,7 @@ pub async fn settings_save_task(
     loop {
         let cmd = rx.receive().await;
 
-        let mut config = Config::new(4096, 128);
-        config.read_size = 256;
-        config.prog_size = 256;
-        config.cache_size = 256;
-        config.lookahead_size = 16;
+        let config = littlefs_config();
 
         snooper_config
             .halt_emulator
@@ -40,11 +37,12 @@ pub async fn settings_save_task(
                     ) {
                         let _ = file.write(&[id]);
                         let _ = file.sync();
-                        defmt::info!("Successfully wrote /settings.dat: Drive ID {}", id);
+                        info!("Successfully wrote /settings.dat: Drive ID {}", id);
                     }
                     flash_storage = fs.unmount().unwrap();
                 }
                 Err((_, storage)) => {
+                    error!("settings_save_task: failed to mount LittleFS");
                     flash_storage = storage;
                 }
             },
@@ -57,7 +55,7 @@ pub async fn settings_save_task(
                     ) {
                         let _ = file.write(name.as_bytes());
                         let _ = file.sync();
-                        defmt::info!(
+                        info!(
                             "Successfully wrote /settings/boot_rom.txt: {}",
                             name.as_str()
                         );
@@ -65,6 +63,7 @@ pub async fn settings_save_task(
                     flash_storage = fs.unmount().unwrap();
                 }
                 Err((_, storage)) => {
+                    error!("settings_save_task: failed to mount LittleFS");
                     flash_storage = storage;
                 }
             },
@@ -74,10 +73,11 @@ pub async fn settings_save_task(
                     let _ = full_path.push_str("/roms/");
                     let _ = full_path.push_str(name.as_str());
                     let _ = fs.remove(full_path.as_str());
-                    defmt::info!("Deleted ROM: {}", full_path.as_str());
+                    info!("Deleted ROM: {}", full_path.as_str());
                     flash_storage = fs.unmount().unwrap();
                 }
                 Err((_, storage)) => {
+                    error!("settings_save_task: failed to mount LittleFS");
                     flash_storage = storage;
                 }
             },
@@ -93,7 +93,7 @@ pub async fn settings_save_task(
                             full_path.as_str(),
                             OpenFlags::WRITE | OpenFlags::CREATE | OpenFlags::TRUNC,
                         ) {
-                            defmt::info!("Opened {} for writing", full_path.as_str());
+                            info!("Opened {} for writing", full_path.as_str());
                             loop {
                                 let inner_cmd = rx.receive().await;
                                 match inner_cmd {
@@ -102,7 +102,7 @@ pub async fn settings_save_task(
                                     }
                                     SettingsCommand::InstallRomFinish => {
                                         let _ = file.sync();
-                                        defmt::info!("Finished installing ROM");
+                                        info!("Finished installing ROM");
                                         break;
                                     }
                                     _ => {}
@@ -112,6 +112,7 @@ pub async fn settings_save_task(
                         flash_storage = fs.unmount().unwrap();
                     }
                     Err((_, storage)) => {
+                        error!("settings_save_task: failed to mount LittleFS");
                         flash_storage = storage;
                     }
                 }
@@ -137,7 +138,7 @@ pub async fn settings_save_task(
                                     }
                                 }
                             }
-                            defmt::info!("Loaded ROM {} into memory", name.as_str());
+                            info!("Loaded ROM {} into memory", name.as_str());
                             snooper_config
                                 .trigger_reset
                                 .store(true, portable_atomic::Ordering::Relaxed);
@@ -145,6 +146,7 @@ pub async fn settings_save_task(
                         flash_storage = fs.unmount().unwrap();
                     }
                     Err((_, storage)) => {
+                        error!("settings_save_task: failed to mount LittleFS");
                         flash_storage = storage;
                     }
                 }
@@ -161,11 +163,12 @@ pub async fn settings_save_task(
                             let bytes = settings.to_bytes();
                             let _ = file.write(&bytes);
                             let _ = file.sync();
-                            defmt::info!("Successfully wrote /settings/sound.dat: {:?}", settings);
+                            info!("Successfully wrote /settings/sound.dat: {:?}", settings);
                         }
                         flash_storage = fs.unmount().unwrap();
                     }
                     Err((_, storage)) => {
+                        error!("settings_save_task: failed to mount LittleFS");
                         flash_storage = storage;
                     }
                 }

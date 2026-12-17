@@ -1,7 +1,10 @@
-use crate::flash_storage::ReadOnlyFlash;
+use crate::flash_storage::{
+    littlefs_config, ReadOnlyFlash, FLASH_SECTOR_SIZE, FS_BLOCK_COUNT,
+};
+use defmt::error;
 use embedded_io_async::{ErrorType, Read, Seek, SeekFrom};
 use heapless::String;
-use littlefs_rust::{Filesystem, OpenFlags};
+use littlefs_rust::{FileType, Filesystem, OpenFlags, SeekFrom as LfsSeekFrom};
 use pico1541_manager::driver::{FileInfo, FileStorageDriver};
 use pico1541_manager::formats::Error;
 use pico1541_manager::storage::Error as CommonError;
@@ -21,34 +24,33 @@ impl FileStorageDriver for LittleFsStorage {
         path: &str,
         mut callback: impl FnMut(FileInfo),
     ) -> Result<(), Error> {
-        let mut config = littlefs_rust::Config::new(4096, 128);
-        config.read_size = 256;
-        config.prog_size = 256;
-        config.cache_size = 256;
-        config.lookahead_size = 16;
-
         let flash = ReadOnlyFlash::new();
-        if let Ok(fs) = Filesystem::mount(flash, config) {
-            if let Ok(dir) = fs.read_dir(path) {
-                for entry in dir {
-                    if let Ok(entry) = entry {
-                        let name_str = entry.name.as_str();
-                        if name_str.starts_with('.') {
-                            continue;
+        match Filesystem::mount(flash, littlefs_config()) {
+            Ok(fs) => {
+                if let Ok(dir) = fs.read_dir(path) {
+                    for entry in dir {
+                        if let Ok(entry) = entry {
+                            let name_str = entry.name.as_str();
+                            if name_str.starts_with('.') {
+                                continue;
+                            }
+                            let mut info = FileInfo {
+                                name: [0; 64],
+                                size: entry.size,
+                                is_dir: entry.file_type == FileType::Dir,
+                            };
+                            let bytes = name_str.as_bytes();
+                            let len = bytes.len().min(63);
+                            info.name[..len].copy_from_slice(&bytes[..len]);
+                            callback(info);
                         }
-                        let mut info = FileInfo {
-                            name: [0; 64],
-                            size: entry.size,
-                            is_dir: entry.file_type == littlefs_rust::FileType::Dir,
-                        };
-                        let bytes = name_str.as_bytes();
-                        let len = bytes.len().min(63);
-                        info.name[..len].copy_from_slice(&bytes[..len]);
-                        callback(info);
                     }
                 }
+                fs.unmount().unwrap();
             }
-            fs.unmount().unwrap();
+            Err(_) => {
+                error!("LittleFsStorage: failed to mount LittleFS in list_dir({})", path);
+            }
         }
         Ok(())
     }
@@ -65,20 +67,18 @@ impl FileStorageDriver for LittleFsStorage {
     }
 
     async fn free_space(&self) -> Option<u32> {
-        let mut config = littlefs_rust::Config::new(4096, 128);
-        config.read_size = 256;
-        config.prog_size = 256;
-        config.cache_size = 256;
-        config.lookahead_size = 16;
-
         let flash = ReadOnlyFlash::new();
-        if let Ok(fs) = Filesystem::mount(flash, config) {
-            let allocated = fs.fs_size().unwrap_or(128);
-            fs.unmount().unwrap();
-            let free = 128u32.saturating_sub(allocated);
-            Some(free * 4096)
-        } else {
-            None
+        match Filesystem::mount(flash, littlefs_config()) {
+            Ok(fs) => {
+                let allocated = fs.fs_size().unwrap_or(FS_BLOCK_COUNT);
+                fs.unmount().unwrap();
+                let free = FS_BLOCK_COUNT.saturating_sub(allocated);
+                Some(free * (FLASH_SECTOR_SIZE as u32))
+            }
+            Err(_) => {
+                error!("LittleFsStorage: failed to mount LittleFS in free_space");
+                None
+            }
         }
     }
 }
@@ -94,23 +94,22 @@ impl ErrorType for LittleFsFileHandle {
 
 impl Read for LittleFsFileHandle {
     async fn read(&mut self, buf: &mut [u8]) -> Result<usize, Self::Error> {
-        let mut config = littlefs_rust::Config::new(4096, 128);
-        config.read_size = 256;
-        config.prog_size = 256;
-        config.cache_size = 256;
-        config.lookahead_size = 16;
-
         let flash = ReadOnlyFlash::new();
-        if let Ok(fs) = Filesystem::mount(flash, config) {
-            if let Ok(file) = fs.open(self.path.as_str(), OpenFlags::READ) {
-                if file.seek(littlefs_rust::SeekFrom::Start(self.pos)).is_ok() {
-                    if let Ok(n) = file.read(buf) {
-                        self.pos += n;
-                        return Ok(n as usize);
+        match Filesystem::mount(flash, littlefs_config()) {
+            Ok(fs) => {
+                if let Ok(file) = fs.open(self.path.as_str(), OpenFlags::READ) {
+                    if file.seek(LfsSeekFrom::Start(self.pos)).is_ok() {
+                        if let Ok(n) = file.read(buf) {
+                            self.pos += n;
+                            return Ok(n as usize);
+                        }
                     }
                 }
+                fs.unmount().unwrap();
             }
-            fs.unmount().unwrap();
+            Err(_) => {
+                error!("LittleFsFileHandle: failed to mount LittleFS in read({})", self.path.as_str());
+            }
         }
         Err(CommonError::Io)
     }
@@ -124,16 +123,16 @@ impl Seek for LittleFsFileHandle {
             SeekFrom::Current(p) => (self.pos as i64 + p) as u32,
             SeekFrom::End(p) => {
                 // To seek from end, we must read the size first
-                let mut config = littlefs_rust::Config::new(4096, 128);
-                config.read_size = 256;
-                config.prog_size = 256;
-                config.cache_size = 256;
-                config.lookahead_size = 16;
                 let flash = ReadOnlyFlash::new();
                 let mut size = 0;
-                if let Ok(fs) = Filesystem::mount(flash, config) {
-                    if let Ok(file) = fs.open(self.path.as_str(), OpenFlags::READ) {
-                        size = file.size();
+                match Filesystem::mount(flash, littlefs_config()) {
+                    Ok(fs) => {
+                        if let Ok(file) = fs.open(self.path.as_str(), OpenFlags::READ) {
+                            size = file.size();
+                        }
+                    }
+                    Err(_) => {
+                        error!("LittleFsFileHandle: failed to mount LittleFS in seek({})", self.path.as_str());
                     }
                 }
                 (size as i64 + p) as u32
