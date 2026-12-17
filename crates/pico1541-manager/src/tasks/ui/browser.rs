@@ -4,6 +4,7 @@ use crate::driver::{
     DisplayDriver, FileInfo, FileStorageDriver, IndicatorDriver, RgbLedDriver,
 };
 use crate::tasks::menu::{Menu, MenuEvent};
+use crate::tasks::mount_manager::clear_active_children;
 use crate::tasks::ui::virtual_directory::VirtualDirectoryManager;
 use crate::{InternalCommand, MountPayload};
 use core::fmt::Write as _;
@@ -309,6 +310,7 @@ where
                             cursor = state.0;
                             scroll_offset = state.1;
                             *ctx.mounted_file_path = None;
+                            clear_active_children().await;
                             let _ = ctx.context.cmd_tx.send(InternalCommand::Mount(
                                 MountPayload::VirtualDirectory(parent_path, use_internal),
                             )).await;
@@ -488,6 +490,7 @@ where
                     let _ = cursor_stack.push((cursor, menu.scroll_offset()));
                     cursor = 0;
                     scroll_offset = 0;
+                    clear_active_children().await;
                     let _ = ctx.context.cmd_tx.send(InternalCommand::Mount(
                         MountPayload::VirtualDirectory(new_path, use_internal),
                     )).await;
@@ -605,6 +608,7 @@ where
                 cursor = state.0;
                 scroll_offset = state.1;
                 *ctx.mounted_file_path = None;
+                clear_active_children().await;
                 let _ = ctx.context.cmd_tx.send(InternalCommand::Mount(
                     MountPayload::VirtualDirectory(parent_path, use_internal),
                 )).await;

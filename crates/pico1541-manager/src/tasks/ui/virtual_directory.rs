@@ -1,6 +1,6 @@
 use crate::driver::{FileInfo, FileStorageDriver};
 use crate::storage::PAGE_CAPACITY;
-use crate::tasks::mount_manager::{ACTIVE_CHILDREN, CURRENT_PAGE};
+use crate::tasks::mount_manager::{active_children_matches, ACTIVE_CHILDREN, CURRENT_PAGE};
 use core::sync::atomic::Ordering;
 use heapless::{String, Vec};
 
@@ -23,7 +23,7 @@ where
     pub async fn ensure_block_loaded(&mut self, block_idx: usize) -> Result<Vec<FileInfo, 16>, ()> {
         let mut block_infos = Vec::<FileInfo, 16>::new();
 
-        {
+        if active_children_matches(self.current_path.as_str(), self.use_internal).await {
             let guard = ACTIVE_CHILDREN.lock().await;
             if !guard.is_empty() {
                 let start_idx = block_idx * 16;
@@ -63,7 +63,7 @@ where
     }
 
     pub async fn fetch_entry_at(&mut self, idx: usize) -> Option<FileInfo> {
-        {
+        if active_children_matches(self.current_path.as_str(), self.use_internal).await {
             let guard = ACTIVE_CHILDREN.lock().await;
             if !guard.is_empty() {
                 return guard.get(idx).map(|entry| entry.to_file_info());

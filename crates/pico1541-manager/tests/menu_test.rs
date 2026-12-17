@@ -374,3 +374,60 @@ fn test_reconcile_location_change_prevents_double_load_and_cursor_jump() {
     );
 }
 
+#[test]
+fn test_virtual_directory_manager_ignores_stale_active_children_for_other_dir() {
+    use heapless::{String, Vec};
+    use pico1541_manager::driver::FileInfo;
+    use pico1541_manager::tasks::mount_manager::{
+        clear_active_children, set_active_children, CachedChildEntry, SHARED_CACHE_CAPACITY,
+    };
+    use pico1541_manager::tasks::ui::virtual_directory::VirtualDirectoryManager;
+
+    let _lock = VDIR_TEST_MUTEX.lock().unwrap();
+
+    let mut game_info = FileInfo {
+        name: [0u8; 64],
+        size: 174848,
+        is_dir: false,
+    };
+    game_info.name[..9].copy_from_slice(b"elite.d64");
+
+    let called = std::rc::Rc::new(core::cell::Cell::new(false));
+    let mut storage = MockStorage::new(std::vec![game_info], called.clone());
+    let mut internal = MockStorage::new(std::vec![], std::rc::Rc::new(core::cell::Cell::new(false)));
+    let mut current_path = String::<128>::try_from("/GAMES").unwrap();
+
+    block_on(async {
+        let mut stale_entries = Vec::<CachedChildEntry, SHARED_CACHE_CAPACITY>::new();
+        stale_entries
+            .push(CachedChildEntry {
+                petscii_name: [0x41; 16],
+                real_name: String::try_from("GAMES").unwrap(),
+                is_dir: true,
+            })
+            .unwrap();
+        // Populate ACTIVE_CHILDREN for "/" (the old parent directory)
+        set_active_children(String::try_from("/").unwrap(), false, stale_entries).await;
+
+        let mut vdir_mgr = VirtualDirectoryManager {
+            use_internal: false,
+            storage: &mut storage,
+            internal: &mut internal,
+            current_path: &mut current_path,
+        };
+
+        // Requesting "/GAMES" must ignore the stale "/" cache and read from storage!
+        let block = vdir_mgr.ensure_block_loaded(0).await.unwrap();
+        assert_eq!(block.len(), 1);
+        assert_eq!(
+            core::str::from_utf8(&block[0].name)
+                .unwrap()
+                .trim_matches('\0'),
+            "elite.d64"
+        );
+        assert!(called.get());
+
+        clear_active_children().await;
+    });
+}
+

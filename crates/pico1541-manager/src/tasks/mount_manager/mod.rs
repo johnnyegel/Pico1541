@@ -212,10 +212,7 @@ impl<S: Read + Seek + 'static, O: FileOpener<FileStorage = S>, H: TrackHandoff, 
         );
         let vdisk = VirtualDiskImage::new(dir_source, b"STORAGE");
         self.disk_image = Some(AnyDiskImage::VirtualDisk(vdisk));
-        {
-            let mut guard = ACTIVE_CHILDREN.lock().await;
-            guard.clear();
-        }
+        clear_active_children().await;
 
         #[cfg(feature = "defmt")]
         defmt::info!("Root directory mounted.");
@@ -255,10 +252,7 @@ impl<S: Read + Seek + 'static, O: FileOpener<FileStorage = S>, H: TrackHandoff, 
         let mut _ht2 = _ht1;
 
         if is_d64 || is_g64 {
-            {
-                let mut guard = ACTIVE_CHILDREN.lock().await;
-                guard.clear();
-            }
+            clear_active_children().await;
             let file = if use_internal {
                 self.opener.open_internal_file(p_str)
             } else {
@@ -285,10 +279,7 @@ impl<S: Read + Seek + 'static, O: FileOpener<FileStorage = S>, H: TrackHandoff, 
                 }
             }
         } else if is_single_file(p_str) {
-            {
-                let mut guard = ACTIVE_CHILDREN.lock().await;
-                guard.clear();
-            }
+            clear_active_children().await;
             // ── Single non-image file (PRG, SEQ, …) ──────────────────────────────
             // Build a VirtualDisk with one shortcut directory entry (track=1,
             // sector=1) and attach the opened file as file_storage.  The track-1
@@ -374,10 +365,7 @@ impl<S: Read + Seek + 'static, O: FileOpener<FileStorage = S>, H: TrackHandoff, 
                     },
                 )
                 .await;
-            {
-                let mut guard = ACTIVE_CHILDREN.lock().await;
-                *guard = active_children_batch;
-            }
+            set_active_children(path.clone(), use_internal, active_children_batch).await;
 
             #[cfg(feature = "defmt")]
             defmt::info!(
@@ -491,10 +479,7 @@ impl<S: Read + Seek + 'static, O: FileOpener<FileStorage = S>, H: TrackHandoff, 
                 },
             )
             .await;
-        {
-            let mut guard = ACTIVE_CHILDREN.lock().await;
-            *guard = active_children_batch;
-        }
+        set_active_children(current_path.clone(), current_use_internal, active_children_batch).await;
 
         #[cfg(feature = "defmt")]
         defmt::info!(
@@ -675,6 +660,45 @@ impl CachedChildEntry {
 pub static ACTIVE_CHILDREN: Mutex<CriticalSectionRawMutex, heapless::Vec<CachedChildEntry, SHARED_CACHE_CAPACITY>> =
     Mutex::new(heapless::Vec::new());
 
+pub static ACTIVE_CHILDREN_OWNER: Mutex<CriticalSectionRawMutex, Option<(heapless::String<128>, bool)>> =
+    Mutex::new(None);
+
+pub async fn clear_active_children() {
+    {
+        let mut guard = ACTIVE_CHILDREN.lock().await;
+        guard.clear();
+    }
+    {
+        let mut owner = ACTIVE_CHILDREN_OWNER.lock().await;
+        *owner = None;
+    }
+}
+
+pub async fn set_active_children(
+    path: heapless::String<128>,
+    use_internal: bool,
+    entries: heapless::Vec<CachedChildEntry, SHARED_CACHE_CAPACITY>,
+) {
+    {
+        let mut guard = ACTIVE_CHILDREN.lock().await;
+        *guard = entries;
+    }
+    {
+        let mut owner = ACTIVE_CHILDREN_OWNER.lock().await;
+        *owner = Some((path, use_internal));
+    }
+}
+
+pub async fn active_children_matches(path: &str, use_internal: bool) -> bool {
+    let owner = ACTIVE_CHILDREN_OWNER.lock().await;
+    match owner.as_ref() {
+        Some((owner_path, owner_internal)) => {
+            *owner_internal == use_internal && owner_path.as_str().eq_ignore_ascii_case(path)
+        }
+        None => true,
+    }
+}
+
 pub async fn resolve_active_child(child_name: &str) -> Option<(heapless::String<64>, bool)> {
     let mut petscii_buf = [0xA0; 16];
     for (i, &b) in child_name.as_bytes().iter().take(16).enumerate() {
@@ -757,10 +781,7 @@ impl MountControllerTask {
                     self.motor_state.store(active, Ordering::Relaxed);
                 }
                 crate::InternalCommand::Mount(payload) => {
-                    {
-                        let mut guard = ACTIVE_CHILDREN.lock().await;
-                        guard.clear();
-                    }
+                    clear_active_children().await;
                     let new_loc = match payload {
                         crate::MountPayload::VirtualDirectory(p, i) => DriveLocation::VirtualDirectory {
                             path: p,
@@ -786,10 +807,7 @@ impl MountControllerTask {
                     self.set_location(new_loc).await;
                 }
                 crate::InternalCommand::Unmount => {
-                    {
-                        let mut guard = ACTIVE_CHILDREN.lock().await;
-                        guard.clear();
-                    }
+                    clear_active_children().await;
                     self.set_location(DriveLocation::Root).await;
                 }
                 crate::InternalCommand::Cd(cd_str) => {
