@@ -2,6 +2,68 @@ use crate::driver::SettingsDriver;
 use crate::SettingsCommand;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Receiver;
+use pico1541_common::DriveLocation;
+
+/// Debounce and deduplication state machine for `SaveLastLocation` flash writes.
+///
+/// Rapid navigation commands are coalesced while the debounce window is open, and
+/// a location identical to the last persisted one (for example right after a boot
+/// restore) is skipped without writing flash.
+pub struct LocationSaveState {
+    last_saved: DriveLocation,
+    pending: Option<DriveLocation>,
+}
+
+impl LocationSaveState {
+    /// Creates a new state machine seeded with the location already on flash.
+    pub fn new(initial: DriveLocation) -> Self {
+        Self {
+            last_saved: initial,
+            pending: None,
+        }
+    }
+
+    /// Starts a debounce burst with the first `SaveLastLocation` location.
+    pub fn begin(&mut self, location: DriveLocation) {
+        self.pending = Some(location);
+    }
+
+    /// Replaces the pending location with a newer one received during the window.
+    pub fn coalesce(&mut self, location: DriveLocation) {
+        self.pending = Some(location);
+    }
+
+    /// Returns true while a debounce burst is pending.
+    pub fn is_pending(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    /// Ends the debounce window and returns the final location if it differs
+    /// from the last saved location. Updates the last-saved value on return.
+    pub fn finish_debounce(&mut self) -> Option<DriveLocation> {
+        let pending = self.pending.take()?;
+        if pending == self.last_saved {
+            None
+        } else {
+            self.last_saved = pending.clone();
+            Some(pending)
+        }
+    }
+
+    /// Ends the debounce window because a non-location command arrived.
+    /// Returns any location that must still be saved and the command to process.
+    pub fn finish_for_command(
+        &mut self,
+        command: SettingsCommand,
+    ) -> (Option<DriveLocation>, SettingsCommand) {
+        (self.finish_debounce(), command)
+    }
+
+    /// Returns the last location recorded as saved.
+    pub fn last_saved(&self) -> &DriveLocation {
+        &self.last_saved
+    }
+}
 
 pub struct SettingsSaveTask<D: SettingsDriver> {
     driver: D,

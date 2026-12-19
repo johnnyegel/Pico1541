@@ -6,6 +6,7 @@ use embassy_time::{with_timeout, Duration, Timer};
 use littlefs_rust::{Filesystem, OpenFlags};
 use pico1541_common::snooper::SnooperConfig;
 use pico1541_common::DriveLocation;
+use pico1541_manager::tasks::LocationSaveState;
 use pico1541_manager::SettingsCommand;
 use portable_atomic::Ordering;
 
@@ -47,7 +48,7 @@ pub async fn settings_save_task(
     rx: Receiver<'static, CriticalSectionRawMutex, SettingsCommand, 8>,
     initial_location: DriveLocation,
 ) {
-    let mut last_saved_location = initial_location;
+    let mut location_state = LocationSaveState::new(initial_location);
     let mut deferred_cmd: Option<SettingsCommand> = None;
 
     loop {
@@ -58,11 +59,12 @@ pub async fn settings_save_task(
 
         // Debounce rapid directory/mount navigation so we only halt Core 1 and
         // write flash once the user settles on a location.
-        if let SettingsCommand::SaveLastLocation(mut pending_loc) = cmd {
+        if let SettingsCommand::SaveLastLocation(pending_loc) = cmd {
+            location_state.begin(pending_loc);
             loop {
                 match with_timeout(Duration::from_millis(500), rx.receive()).await {
                     Ok(SettingsCommand::SaveLastLocation(newer_loc)) => {
-                        pending_loc = newer_loc;
+                        location_state.coalesce(newer_loc);
                     }
                     Ok(other_cmd) => {
                         deferred_cmd = Some(other_cmd);
@@ -72,14 +74,13 @@ pub async fn settings_save_task(
                 }
             }
 
-            if pending_loc == last_saved_location {
+            let Some(pending_loc) = location_state.finish_debounce() else {
                 continue;
-            }
+            };
 
             snooper_config.halt_emulator.store(true, Ordering::Relaxed);
             Timer::after(Duration::from_millis(50)).await;
             flash_storage = write_last_location(flash_storage, &pending_loc);
-            last_saved_location = pending_loc;
             snooper_config.halt_emulator.store(false, Ordering::Relaxed);
             continue;
         }

@@ -19,5 +19,5 @@ pub use mount_manager::{
 };
 pub use performance::{Core0PerfTask, Core1LoadTask};
 pub use sd_monitor::SdMonitorTask;
-pub use settings_save::SettingsSaveTask;
+pub use settings_save::{LocationSaveState, SettingsSaveTask};
 pub use ui::MainMenuTask;
