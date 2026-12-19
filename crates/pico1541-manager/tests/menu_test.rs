@@ -7,8 +7,9 @@ use heapless::{String as HString, Vec};
 use pico1541_manager::driver::DisplayDriver;
 use pico1541_manager::tasks::menu::{Menu, MenuEvent};
 use pico1541_manager::tasks::mount_manager::{
-    clear_active_children, set_active_children, CachedChildEntry, MountControllerTask,
-    ACTIVE_CHILDREN, ACTIVE_CHILDREN_OWNER, SHARED_CACHE_CAPACITY,
+    clear_active_children, set_active_children, set_active_children_page, CachedChildEntry,
+    MountControllerTask, ACTIVE_CHILDREN, ACTIVE_CHILDREN_OWNER, CURRENT_PAGE,
+    SHARED_CACHE_CAPACITY,
 };
 use pico1541_manager::{InternalCommand, MountPayload, UiAction, LOCATION_CHANGED};
 
@@ -600,6 +601,89 @@ fn test_mount_controller_clears_active_children_owner_on_mount_and_unmount() {
             Either::First(_) => panic!("MountControllerTask exited unexpectedly"),
             Either::Second(()) => {}
         }
+
+        clear_active_children().await;
+    });
+}
+
+
+#[test]
+fn test_virtual_directory_manager_truncated_cache_falls_back_beyond_page() {
+    use pico1541_manager::driver::FileInfo;
+    use pico1541_manager::storage::PAGE_CAPACITY;
+    use pico1541_manager::tasks::ui::virtual_directory::VirtualDirectoryManager;
+
+    let _lock = VDIR_TEST_MUTEX.lock().unwrap();
+
+    let mut entries = std::vec::Vec::new();
+    for i in 0..520u32 {
+        let mut info = FileInfo {
+            name: [0u8; 64],
+            size: 4,
+            is_dir: false,
+        };
+        let name = format!("ITEM{:04}.TXT", i);
+        info.name[..name.len()].copy_from_slice(name.as_bytes());
+        entries.push(info);
+    }
+    let called = std::rc::Rc::new(core::cell::Cell::new(false));
+    let mut storage = MockStorage::new(entries, called.clone());
+    let mut internal = MockStorage::new(std::vec![], std::rc::Rc::new(core::cell::Cell::new(false)));
+    let mut current_path = HString::<128>::try_from("/LARGE").unwrap();
+
+    block_on(async {
+        CURRENT_PAGE.store(0, core::sync::atomic::Ordering::Release);
+        let mut cached = Vec::<CachedChildEntry, SHARED_CACHE_CAPACITY>::new();
+        for i in 0..PAGE_CAPACITY {
+            let mut name = HString::<64>::new();
+            let _ = core::fmt::write(&mut name, format_args!("ITEM{:04}.TXT", i));
+            cached
+                .push(CachedChildEntry {
+                    petscii_name: [0x41; 16],
+                    real_name: name,
+                    is_dir: false,
+                })
+                .unwrap();
+        }
+        set_active_children_page(
+            HString::try_from("/LARGE").unwrap(),
+            false,
+            cached,
+            true,
+        )
+        .await;
+
+        let mut vdir_mgr = VirtualDirectoryManager {
+            use_internal: false,
+            storage: &mut storage,
+            internal: &mut internal,
+            current_path: &mut current_path,
+        };
+
+        // Block 0 is fully covered by the cached first page.
+        let block0 = vdir_mgr.ensure_block_loaded(0).await.unwrap();
+        assert_eq!(block0.len(), 16);
+        assert_eq!(
+            core::str::from_utf8(&block0[0].name).unwrap().trim_matches('\0'),
+            "ITEM0000.TXT"
+        );
+        assert!(!called.get(), "Covered cache block must not hit storage");
+
+        // Block 8 starts at 128 and straddles PAGE_CAPACITY (142): fall back to storage.
+        let block8 = vdir_mgr.ensure_block_loaded(8).await.unwrap();
+        assert_eq!(block8.len(), 16);
+        assert_eq!(
+            core::str::from_utf8(&block8[0].name).unwrap().trim_matches('\0'),
+            "ITEM0128.TXT"
+        );
+        assert!(called.get(), "Straddling block must fall back to storage");
+
+        // Entries beyond the cached page also fall back for direct fetches.
+        let entry = vdir_mgr.fetch_entry_at(220).await.unwrap();
+        assert_eq!(
+            core::str::from_utf8(&entry.name).unwrap().trim_matches('\0'),
+            "ITEM0220.TXT"
+        );
 
         clear_active_children().await;
     });
