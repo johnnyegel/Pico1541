@@ -179,7 +179,7 @@ where
         }
     }
 
-    async fn restore_initial_location(&mut self) -> PageState {
+    pub async fn restore_initial_location(&mut self) -> PageState {
         let Some(saved) = self.initial_location.take() else {
             return PageState::MainMenu;
         };
