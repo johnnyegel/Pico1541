@@ -1,10 +1,16 @@
+use core::sync::atomic::AtomicBool;
 use embassy_futures::block_on;
+use embassy_futures::select::{select, Either};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
-use heapless::Vec;
+use heapless::{String as HString, Vec};
 use pico1541_manager::driver::DisplayDriver;
 use pico1541_manager::tasks::menu::{Menu, MenuEvent};
-use pico1541_manager::{UiAction, LOCATION_CHANGED};
+use pico1541_manager::tasks::mount_manager::{
+    clear_active_children, set_active_children, CachedChildEntry, MountControllerTask,
+    ACTIVE_CHILDREN, ACTIVE_CHILDREN_OWNER, SHARED_CACHE_CAPACITY,
+};
+use pico1541_manager::{InternalCommand, MountPayload, UiAction, LOCATION_CHANGED};
 
 #[no_mangle]
 fn _embassy_time_now() -> u64 {
@@ -431,3 +437,170 @@ fn test_virtual_directory_manager_ignores_stale_active_children_for_other_dir() 
     });
 }
 
+
+
+#[test]
+fn test_active_children_owner_isolates_sd_vs_internal() {
+    use pico1541_manager::driver::FileInfo;
+    use pico1541_manager::tasks::ui::virtual_directory::VirtualDirectoryManager;
+
+    let _lock = VDIR_TEST_MUTEX.lock().unwrap();
+
+    let mut internal_info = FileInfo {
+        name: [0u8; 64],
+        size: 246,
+        is_dir: false,
+    };
+    internal_info.name[..12].copy_from_slice(b"internal.prg");
+
+    let sd_called = std::rc::Rc::new(core::cell::Cell::new(false));
+    let mut storage = MockStorage::new(std::vec![], sd_called.clone());
+    let internal_called = std::rc::Rc::new(core::cell::Cell::new(false));
+    let mut internal =
+        MockStorage::new(std::vec![internal_info], internal_called.clone());
+    let mut current_path = HString::<128>::try_from("/").unwrap();
+
+    block_on(async {
+        let mut entries = Vec::<CachedChildEntry, SHARED_CACHE_CAPACITY>::new();
+        entries
+            .push(CachedChildEntry {
+                petscii_name: [0x41; 16],
+                real_name: HString::try_from("sd_only.prg").unwrap(),
+                is_dir: false,
+            })
+            .unwrap();
+        set_active_children(HString::try_from("/").unwrap(), false, entries).await;
+
+        let mut vdir_mgr = VirtualDirectoryManager {
+            use_internal: true,
+            storage: &mut storage,
+            internal: &mut internal,
+            current_path: &mut current_path,
+        };
+
+        let block = vdir_mgr.ensure_block_loaded(0).await.unwrap();
+        assert_eq!(block.len(), 1);
+        assert_eq!(
+            core::str::from_utf8(&block[0].name)
+                .unwrap()
+                .trim_matches('\0'),
+            "internal.prg",
+            "SD-owned cache must not be used for Internal storage"
+        );
+        assert!(internal_called.get(), "Internal storage must be queried");
+        assert!(!sd_called.get(), "SD storage must not be queried");
+
+        clear_active_children().await;
+    });
+}
+
+#[test]
+fn test_active_children_owner_case_insensitive_match() {
+    use pico1541_manager::tasks::ui::virtual_directory::VirtualDirectoryManager;
+
+    let _lock = VDIR_TEST_MUTEX.lock().unwrap();
+
+    let sd_called = std::rc::Rc::new(core::cell::Cell::new(false));
+    let mut storage = MockStorage::new(std::vec![], sd_called.clone());
+    let mut internal = MockStorage::new(std::vec![], std::rc::Rc::new(core::cell::Cell::new(false)));
+    let mut current_path = HString::<128>::try_from("/games").unwrap();
+
+    block_on(async {
+        let mut entries = Vec::<CachedChildEntry, SHARED_CACHE_CAPACITY>::new();
+        entries
+            .push(CachedChildEntry {
+                petscii_name: [0x41; 16],
+                real_name: HString::try_from("cached.prg").unwrap(),
+                is_dir: false,
+            })
+            .unwrap();
+        set_active_children(HString::try_from("/GAMES").unwrap(), false, entries).await;
+
+        let mut vdir_mgr = VirtualDirectoryManager {
+            use_internal: false,
+            storage: &mut storage,
+            internal: &mut internal,
+            current_path: &mut current_path,
+        };
+
+        let block = vdir_mgr.ensure_block_loaded(0).await.unwrap();
+        assert_eq!(block.len(), 1);
+        assert_eq!(
+            core::str::from_utf8(&block[0].name)
+                .unwrap()
+                .trim_matches('\0'),
+            "cached.prg",
+            "Owner path must match case-insensitively"
+        );
+        assert!(!sd_called.get(), "Case-insensitive owner match uses cache");
+
+        clear_active_children().await;
+    });
+}
+
+#[test]
+fn test_mount_controller_clears_active_children_owner_on_mount_and_unmount() {
+    let _lock = VDIR_TEST_MUTEX.lock().unwrap();
+
+    let location = Box::leak(Box::new(
+        embassy_sync::mutex::Mutex::<CriticalSectionRawMutex, pico1541_common::DriveLocation>::new(
+            pico1541_common::DriveLocation::Root,
+        ),
+    ));
+    let motor = Box::leak(Box::new(AtomicBool::new(false)));
+    let command_channel = Box::leak(Box::new(Channel::<
+        CriticalSectionRawMutex,
+        InternalCommand,
+        32,
+    >::new()));
+
+    let mut controller = MountControllerTask::new(location, motor, command_channel.receiver());
+
+    block_on(async {
+        LOCATION_CHANGED.reset();
+        clear_active_children().await;
+
+        let populate = || async {
+            let mut entries = Vec::<CachedChildEntry, SHARED_CACHE_CAPACITY>::new();
+            entries
+                .push(CachedChildEntry {
+                    petscii_name: [0x41; 16],
+                    real_name: HString::try_from("child.prg").unwrap(),
+                    is_dir: false,
+                })
+                .unwrap();
+            set_active_children(HString::try_from("/GAMES").unwrap(), false, entries).await;
+            assert!(!ACTIVE_CHILDREN.lock().await.is_empty());
+            assert!(ACTIVE_CHILDREN_OWNER.lock().await.is_some());
+        };
+
+        populate().await;
+
+        let runner = controller.run();
+        let logic = async {
+            command_channel
+                .send(InternalCommand::Mount(MountPayload::VirtualDirectory(
+                    HString::try_from("/GAMES").unwrap(),
+                    false,
+                )))
+                .await;
+            LOCATION_CHANGED.wait().await;
+            assert!(ACTIVE_CHILDREN.lock().await.is_empty());
+            assert!(ACTIVE_CHILDREN_OWNER.lock().await.is_none());
+
+            populate().await;
+            LOCATION_CHANGED.reset();
+            command_channel.send(InternalCommand::Unmount).await;
+            LOCATION_CHANGED.wait().await;
+            assert!(ACTIVE_CHILDREN.lock().await.is_empty());
+            assert!(ACTIVE_CHILDREN_OWNER.lock().await.is_none());
+        };
+
+        match select(runner, logic).await {
+            Either::First(_) => panic!("MountControllerTask exited unexpectedly"),
+            Either::Second(()) => {}
+        }
+
+        clear_active_children().await;
+    });
+}
