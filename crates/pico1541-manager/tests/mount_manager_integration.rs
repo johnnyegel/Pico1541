@@ -11,9 +11,10 @@ use pico1541_manager::driver::{RgbLedDriver, StatusLedMode};
 use pico1541_manager::formats::Error as FormatError;
 use pico1541_manager::storage::{DirectoryEntry, MemoryStorage};
 use pico1541_manager::tasks::mount_manager::{
-    FileOpener, MountControllerTask, TrackCacheTask, CURRENT_PAGE, PAGE_CHANGED,
+    clear_active_children, FileOpener, MountControllerTask, TrackCacheTask, CURRENT_PAGE,
+    PAGE_CHANGED, ACTIVE_CHILDREN, ACTIVE_CHILDREN_OWNER,
 };
-use pico1541_manager::{InternalCommand, MountPayload, LOCATION_CHANGED};
+use pico1541_manager::{InternalCommand, MountPayload, SettingsCommand, LOCATION_CHANGED};
 
 static TIME_NOW: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 
@@ -638,3 +639,157 @@ fn test_mount_sequence_virtual_dir_write_protected() {
     });
 }
 
+
+
+#[test]
+fn test_mount_controller_emits_save_last_location_on_change() {
+    let _lock = TEST_MUTEX.lock().unwrap();
+    LOCATION_CHANGED.reset();
+    static LOCATION: Mutex<CriticalSectionRawMutex, DriveLocation> =
+        Mutex::new(DriveLocation::Root);
+    static MOTOR: AtomicBool = AtomicBool::new(false);
+    static CMD_CH: Channel<CriticalSectionRawMutex, InternalCommand, 32> = Channel::new();
+    static SETTINGS_CH: Channel<CriticalSectionRawMutex, SettingsCommand, 8> = Channel::new();
+
+    let mut controller = MountControllerTask::new(&LOCATION, &MOTOR, CMD_CH.receiver())
+        .with_settings_tx(SETTINGS_CH.sender());
+
+    block_on(async {
+        clear_active_children().await;
+        let runner = controller.run();
+        let logic = async {
+            CMD_CH
+                .send(InternalCommand::Mount(MountPayload::VirtualDirectory(
+                    heapless::String::try_from("/GAMES").unwrap(),
+                    false,
+                )))
+                .await;
+            LOCATION_CHANGED.wait().await;
+            assert_eq!(
+                SETTINGS_CH.try_receive().unwrap(),
+                SettingsCommand::SaveLastLocation(DriveLocation::VirtualDirectory {
+                    path: heapless::String::try_from("/GAMES").unwrap(),
+                    use_internal: false,
+                })
+            );
+
+            CMD_CH
+                .send(InternalCommand::Mount(MountPayload::D64(
+                    heapless::String::try_from("/GAMES/ELITE.D64").unwrap(),
+                    false,
+                )))
+                .await;
+            LOCATION_CHANGED.wait().await;
+            assert_eq!(
+                SETTINGS_CH.try_receive().unwrap(),
+                SettingsCommand::SaveLastLocation(DriveLocation::DiskImage {
+                    path: heapless::String::try_from("/GAMES/ELITE.D64").unwrap(),
+                    use_internal: false,
+                })
+            );
+
+            CMD_CH.send(InternalCommand::Unmount).await;
+            LOCATION_CHANGED.wait().await;
+            assert_eq!(
+                SETTINGS_CH.try_receive().unwrap(),
+                SettingsCommand::SaveLastLocation(DriveLocation::Root)
+            );
+            assert!(SETTINGS_CH.try_receive().is_err());
+        };
+
+        match select(runner, logic).await {
+            Either::First(_) => panic!("Runner exited unexpectedly"),
+            Either::Second(()) => {}
+        }
+        assert!(ACTIVE_CHILDREN.lock().await.is_empty());
+        assert!(ACTIVE_CHILDREN_OWNER.lock().await.is_none());
+    });
+}
+
+#[test]
+fn test_mount_controller_skips_duplicate_save_last_location() {
+    let _lock = TEST_MUTEX.lock().unwrap();
+    LOCATION_CHANGED.reset();
+    static LOCATION: Mutex<CriticalSectionRawMutex, DriveLocation> =
+        Mutex::new(DriveLocation::Root);
+    static MOTOR: AtomicBool = AtomicBool::new(false);
+    static CMD_CH: Channel<CriticalSectionRawMutex, InternalCommand, 32> = Channel::new();
+    static SETTINGS_CH: Channel<CriticalSectionRawMutex, SettingsCommand, 8> = Channel::new();
+
+    let mut controller = MountControllerTask::new(&LOCATION, &MOTOR, CMD_CH.receiver())
+        .with_settings_tx(SETTINGS_CH.sender());
+
+    block_on(async {
+        let runner = controller.run();
+        let logic = async {
+            let payload = || {
+                InternalCommand::Mount(MountPayload::VirtualDirectory(
+                    heapless::String::try_from("/GAMES").unwrap(),
+                    false,
+                ))
+            };
+            CMD_CH.send(payload()).await;
+            LOCATION_CHANGED.wait().await;
+            CMD_CH.send(payload()).await;
+            LOCATION_CHANGED.wait().await;
+            embassy_futures::yield_now().await;
+
+            assert_eq!(
+                SETTINGS_CH.try_receive().unwrap(),
+                SettingsCommand::SaveLastLocation(DriveLocation::VirtualDirectory {
+                    path: heapless::String::try_from("/GAMES").unwrap(),
+                    use_internal: false,
+                })
+            );
+            assert!(
+                SETTINGS_CH.try_receive().is_err(),
+                "Duplicate location must not emit a second SaveLastLocation"
+            );
+        };
+
+        match select(runner, logic).await {
+            Either::First(_) => panic!("Runner exited unexpectedly"),
+            Either::Second(()) => {}
+        }
+    });
+}
+
+#[test]
+fn test_mount_controller_emits_save_last_location_on_cd() {
+    let _lock = TEST_MUTEX.lock().unwrap();
+    LOCATION_CHANGED.reset();
+    static LOCATION: Mutex<CriticalSectionRawMutex, DriveLocation> =
+        Mutex::new(DriveLocation::Root);
+    static MOTOR: AtomicBool = AtomicBool::new(false);
+    static CMD_CH: Channel<CriticalSectionRawMutex, InternalCommand, 32> = Channel::new();
+    static SETTINGS_CH: Channel<CriticalSectionRawMutex, SettingsCommand, 8> = Channel::new();
+
+    let mut controller = MountControllerTask::new(&LOCATION, &MOTOR, CMD_CH.receiver())
+        .with_settings_tx(SETTINGS_CH.sender());
+
+    block_on(async {
+        clear_active_children().await;
+        let runner = controller.run();
+        let logic = async {
+            CMD_CH
+                .send(InternalCommand::Cd(
+                    heapless::String::try_from("CD:INTERNAL").unwrap(),
+                ))
+                .await;
+            LOCATION_CHANGED.wait().await;
+            assert_eq!(
+                SETTINGS_CH.try_receive().unwrap(),
+                SettingsCommand::SaveLastLocation(DriveLocation::VirtualDirectory {
+                    path: heapless::String::try_from("/files").unwrap(),
+                    use_internal: true,
+                })
+            );
+            assert!(SETTINGS_CH.try_receive().is_err());
+        };
+
+        match select(runner, logic).await {
+            Either::First(_) => panic!("Runner exited unexpectedly"),
+            Either::Second(()) => {}
+        }
+    });
+}
