@@ -107,6 +107,52 @@ fn test_disk_streaming_data() {
 }
 
 #[test]
+fn test_so_disabled_does_not_pulse_byte_ready() {
+    let buffer = Box::leak(Box::new(
+        pico1541_common::track_buffer::DualCoreTrackBuffer::new(Box::into_raw(Box::new([[0u8; 8192]; 2]))),
+    ));
+    let (manager, emulator) = buffer.split();
+    let mut hardware = TestBridge::new(8, buffer);
+
+    {
+        let inactive = manager.get_dormant_buffer_mut();
+        unsafe {
+            (&mut *inactive.data)[..32].fill(0x55);
+        }
+    }
+    manager.commit_loaded_track(
+        pico1541_common::track_buffer::TrackIdentifier::new(
+            0,
+            pico1541_common::track_buffer::default_speed_zone(0),
+        ),
+        TrackLayout::Accurate,
+        32,
+    );
+
+    let surface = SoftwareMagneticSurface::new();
+    let mut bus = get_system_bus(surface, emulator);
+    bus.mechanics.halftrack_head_pos = 0;
+    bus.mechanics.force_state_for_testing(0, 3, 0);
+
+    bus.via2.write(0x02, 0xFF);
+    bus.via2.write(0x00, 0x60 | 0x04); // Zone 3, Motor ON
+    bus.mechanics
+        .update_state(bus.via2.get_pb_out(), 0xFF, &mut hardware, 0);
+    // Read mode (CB2 not manual low), but CA2/SO input disabled (PCR = 0).
+    bus.via2.write(0x0C, 0x00);
+
+    for tick in 0..40u32 {
+        bus.tick_cycles(1);
+        bus.poll_mechanics_motor_on(1, tick);
+        assert!(
+            !bus.so_pending(),
+            "SO must not pulse while SOE is disabled (tick {})",
+            tick
+        );
+    }
+}
+
+#[test]
 fn test_disk_streaming_sync() {
     let buffer = Box::leak(Box::new(
         pico1541_common::track_buffer::DualCoreTrackBuffer::new(Box::into_raw(Box::new([[0u8; 8192]; 2]))),

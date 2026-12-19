@@ -628,6 +628,39 @@ mod tests {
     }
 
     #[test]
+    fn test_timer1_freerun_multi_cycle_uses_n_plus_2_period() {
+        let mut via = Via6522::new();
+        via.write(0x0B, 0x40); // Free-running T1
+        via.write(0x0E, 0xC0); // Enable T1 IRQ
+        via.write(0x04, 0x0A); // N = 10 -> period = 12
+        via.write(0x05, 0x00);
+
+        // Delta spans more than one period: t1c = N - ((rem - 1) % (N + 2) - 1) = 9.
+        via.tick_cycles(25);
+        assert_ne!(via.ifr & 0x40, 0);
+        assert_eq!(via.t1c(), 9);
+    }
+
+    #[test]
+    fn test_timer2_counts_down_read_and_underflow() {
+        let mut via = Via6522::new();
+        via.write(0x0E, 0xA0); // Enable T2 IRQ
+        via.write(0x08, 0x0A); // T2L = 10
+        via.write(0x09, 0x00); // Start T2 at 10
+
+        via.tick_cycles(3);
+        assert_eq!(via.t2c(), 7);
+        assert_eq!(via.read(0x08), 7, "T2C-L read must reflect current counter");
+        assert_eq!(via.ifr & 0x20, 0);
+
+        via.tick_cycles(7);
+        assert_eq!(via.t2c(), 0);
+        via.tick_cycles(1);
+        assert_ne!(via.ifr & 0x20, 0, "T2 underflow must latch IFR flag");
+        assert!(via.irq);
+    }
+
+    #[test]
     fn test_latching() {
         let mut via = Via6522::new();
         via.write(0x0B, 0x01);
