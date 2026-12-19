@@ -14,6 +14,7 @@ pio = "0.3.0"
 [features]
 default = []
 defmt = ["dep:defmt", "heapless/defmt"]
+negative_control_no_sound = []
 
 [dev-dependencies]
 pollster = "0.4.0"

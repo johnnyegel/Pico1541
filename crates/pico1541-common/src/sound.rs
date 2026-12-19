@@ -119,6 +119,7 @@ pub static SOUND_MOTOR_ON: AtomicBool = AtomicBool::new(false);
 /// Core 0 never observes an incremented step count without the accompanying collision flag.
 #[inline(always)]
 pub fn notify_step(bumped: bool) {
+    let bumped = bumped && !cfg!(feature = "negative_control_no_sound");
     if bumped {
         SOUND_BUMPED_STOP.store(true, Ordering::Relaxed);
     }
@@ -128,6 +129,7 @@ pub fn notify_step(bumped: bool) {
 /// Core 1 Producer: Notify that the spindle motor running state changed.
 #[inline(always)]
 pub fn notify_motor(running: bool) {
+    let running = running && !cfg!(feature = "negative_control_no_sound");
     SOUND_MOTOR_ON.store(running, Ordering::Relaxed);
 }
 
