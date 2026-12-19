@@ -365,7 +365,7 @@ impl<S: Read + Seek + 'static, O: FileOpener<FileStorage = S>, H: TrackHandoff, 
                     },
                 )
                 .await;
-            set_active_children(path.clone(), use_internal, active_children_batch).await;
+            set_active_children_page(path.clone(), use_internal, active_children_batch, has_more).await;
 
             #[cfg(feature = "defmt")]
             defmt::info!(
@@ -479,7 +479,7 @@ impl<S: Read + Seek + 'static, O: FileOpener<FileStorage = S>, H: TrackHandoff, 
                 },
             )
             .await;
-        set_active_children(current_path.clone(), current_use_internal, active_children_batch).await;
+        set_active_children_page(current_path.clone(), current_use_internal, active_children_batch, has_more).await;
 
         #[cfg(feature = "defmt")]
         defmt::info!(
@@ -663,6 +663,9 @@ pub static ACTIVE_CHILDREN: Mutex<CriticalSectionRawMutex, heapless::Vec<CachedC
 pub static ACTIVE_CHILDREN_OWNER: Mutex<CriticalSectionRawMutex, Option<(heapless::String<128>, bool)>> =
     Mutex::new(None);
 
+/// True when `ACTIVE_CHILDREN` holds only the first page of a larger directory.
+pub static ACTIVE_CHILDREN_TRUNCATED: AtomicBool = AtomicBool::new(false);
+
 pub async fn clear_active_children() {
     {
         let mut guard = ACTIVE_CHILDREN.lock().await;
@@ -672,12 +675,22 @@ pub async fn clear_active_children() {
         let mut owner = ACTIVE_CHILDREN_OWNER.lock().await;
         *owner = None;
     }
+    ACTIVE_CHILDREN_TRUNCATED.store(false, Ordering::Release);
 }
 
 pub async fn set_active_children(
     path: heapless::String<128>,
     use_internal: bool,
     entries: heapless::Vec<CachedChildEntry, SHARED_CACHE_CAPACITY>,
+) {
+    set_active_children_page(path, use_internal, entries, false).await;
+}
+
+pub async fn set_active_children_page(
+    path: heapless::String<128>,
+    use_internal: bool,
+    entries: heapless::Vec<CachedChildEntry, SHARED_CACHE_CAPACITY>,
+    truncated: bool,
 ) {
     {
         let mut guard = ACTIVE_CHILDREN.lock().await;
@@ -687,6 +700,7 @@ pub async fn set_active_children(
         let mut owner = ACTIVE_CHILDREN_OWNER.lock().await;
         *owner = Some((path, use_internal));
     }
+    ACTIVE_CHILDREN_TRUNCATED.store(truncated, Ordering::Release);
 }
 
 pub async fn active_children_matches(path: &str, use_internal: bool) -> bool {

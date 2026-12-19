@@ -1,6 +1,8 @@
 use crate::driver::{FileInfo, FileStorageDriver};
 use crate::storage::PAGE_CAPACITY;
-use crate::tasks::mount_manager::{active_children_matches, ACTIVE_CHILDREN, CURRENT_PAGE};
+use crate::tasks::mount_manager::{
+    active_children_matches, ACTIVE_CHILDREN, ACTIVE_CHILDREN_TRUNCATED, CURRENT_PAGE,
+};
 use core::sync::atomic::Ordering;
 use heapless::{String, Vec};
 
@@ -27,13 +29,19 @@ where
             let guard = ACTIVE_CHILDREN.lock().await;
             if !guard.is_empty() {
                 let start_idx = block_idx * 16;
-                if start_idx < guard.len() {
+                let truncated = ACTIVE_CHILDREN_TRUNCATED.load(Ordering::Acquire);
+                let covered = if truncated {
+                    start_idx + 16 <= guard.len()
+                } else {
+                    start_idx < guard.len()
+                };
+                if covered {
                     let end_idx = (start_idx + 16).min(guard.len());
                     for entry in &guard[start_idx..end_idx] {
                         let _ = block_infos.push(entry.to_file_info());
                     }
+                    return Ok(block_infos);
                 }
-                return Ok(block_infos);
             }
         }
 
@@ -66,7 +74,12 @@ where
         if active_children_matches(self.current_path.as_str(), self.use_internal).await {
             let guard = ACTIVE_CHILDREN.lock().await;
             if !guard.is_empty() {
-                return guard.get(idx).map(|entry| entry.to_file_info());
+                if let Some(entry) = guard.get(idx) {
+                    return Some(entry.to_file_info());
+                }
+                if !ACTIVE_CHILDREN_TRUNCATED.load(Ordering::Acquire) {
+                    return None;
+                }
             }
         }
 

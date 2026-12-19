@@ -336,6 +336,9 @@ impl HostInterface for TestBridge {
     fn update_iec_addresses(&mut self, listen: u8, _talk: u8) {
         self.snooper.set_listen_addr(listen);
     }
+    fn get_device_id(&self) -> u8 {
+        self.device_id
+    }
     fn intercept_cd_command(&mut self, path: &str) {
         self.intercepted_cds.push(path.to_string());
     }
