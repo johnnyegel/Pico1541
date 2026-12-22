@@ -5,7 +5,8 @@ use std::sync::Arc;
 
 use pico1541_common::magnetic_surface::SoftwareMagneticSurface;
 use pico1541_common::track_buffer::{
-    default_speed_zone, speed_zone_capacity, track_to_half_track, TrackIdentifier, TrackLayout,
+    default_speed_zone, speed_zone_capacity, track_to_half_track, DualCoreTrackBuffer,
+    ManagerHandle, TrackIdentifier, TrackLayout,
 };
 use pico1541_emulator::Emulator;
 use pico1541_manager::formats::sectors_per_track;
@@ -156,10 +157,7 @@ struct SwapSync {
 }
 
 impl SwapSync {
-    fn sync(
-        &mut self,
-        buffer: &'static pico1541_common::track_buffer::DualCoreTrackBuffer,
-    ) {
+    fn sync(&mut self, buffer: &'static DualCoreTrackBuffer) {
         let now_active = self.active_flag.load(Ordering::SeqCst);
         if now_active != self.active {
             self.image_a.last_half_track = 255;
@@ -191,7 +189,7 @@ fn setup_swap_drive(
     TestEmulator,
     common::TestBridge,
     Arc<AtomicU8>,
-    pico1541_common::track_buffer::ManagerHandle,
+    ManagerHandle,
 ) {
     let (mut drive, mut bridge) = common::setup_drive(true, 8);
     let img_a = block_on(D64Image::new(MemoryStorage::new(bytes_a)));
@@ -223,7 +221,7 @@ fn physical_swap_sequence(
     drive: &mut TestEmulator,
     bridge: &mut common::TestBridge,
     active: &AtomicU8,
-    manager: &pico1541_common::track_buffer::ManagerHandle,
+    manager: &ManagerHandle,
 ) {
     // Old disk slides out past the write-protect sensor (blocked -> PB4 low).
     manager.set_write_protected(true);

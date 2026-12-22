@@ -3,7 +3,9 @@ use embassy_futures::block_on;
 use embassy_futures::select::{select, Either};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
+use embassy_sync::mutex::Mutex;
 use heapless::{String as HString, Vec};
+use pico1541_common::DriveLocation;
 use pico1541_manager::driver::DisplayDriver;
 use pico1541_manager::tasks::menu::{Menu, MenuEvent};
 use pico1541_manager::tasks::mount_manager::{
@@ -544,9 +546,7 @@ fn test_mount_controller_clears_active_children_owner_on_mount_and_unmount() {
     let _lock = VDIR_TEST_MUTEX.lock().unwrap();
 
     let location = Box::leak(Box::new(
-        embassy_sync::mutex::Mutex::<CriticalSectionRawMutex, pico1541_common::DriveLocation>::new(
-            pico1541_common::DriveLocation::Root,
-        ),
+        Mutex::<CriticalSectionRawMutex, DriveLocation>::new(DriveLocation::Root),
     ));
     let motor = Box::leak(Box::new(AtomicBool::new(false)));
     let command_channel = Box::leak(Box::new(Channel::<

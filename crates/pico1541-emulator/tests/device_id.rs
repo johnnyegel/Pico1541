@@ -1,10 +1,12 @@
 mod common;
 
 use pico1541_common::iec_com::{IecComHostBus, IecCommander};
+use pico1541_common::magnetic_surface::SoftwareMagneticSurface;
+use pico1541_emulator::Emulator;
 use pollster::block_on;
 
 struct BoundedIecBridge<'a> {
-    drive: &'a mut pico1541_emulator::Emulator<common::TestBridge, pico1541_common::magnetic_surface::SoftwareMagneticSurface>,
+    drive: &'a mut Emulator<common::TestBridge, SoftwareMagneticSurface>,
     bridge: &'a mut common::TestBridge,
     remaining_cycles: u32,
 }
