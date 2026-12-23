@@ -290,6 +290,7 @@ Pico1541 uses a 4-button navigation scheme:
   - **Drive ID:** Configure device address between 8, 9, 10, or 11.
   - **Select ROM:** Choose which DOS ROM to load from internal flash.
   - **Sound Settings:** Configure volume (Muted, Low, Medium, High) and toggle motor hum or head-stepping sounds.
+  - **DLOAD Fix:** Enable/disable the wildcard-load PRG filter that makes KCS/FC3 `DLOAD` without a filename skip DIR/DEL/SEQ entries. On by default; changes are saved and reload the emulated ROM.
   - **Monitor:** Real-time bus and drive activity diagnostics display.
 
 ### C64 Commands & Browser

@@ -1,8 +1,11 @@
 mod common;
 use common::*;
+use pico1541_common::iec_com::{IecCommander, IecError};
 use pico1541_common::interface::DriveEvent;
 use pico1541_manager::formats::{AnyDiskImage, VirtualDiskImage};
-use pico1541_manager::storage::DummySource;
+use pico1541_manager::storage::{
+    DirectoryEntry, DummySource, MemoryStorage, PagedDirectorySource,
+};
 
 #[test]
 #[ignore = "FIXME: Will fix later"]
@@ -333,3 +336,79 @@ fn test_write_protect_sensor_reflects_on_via2_pb4() {
     assert_eq!(drive.bus_mut().via2.pb_in() & 0x10, 0x10, "Unprotected disk must set VIA2 PB4 = 0x10");
 }
 
+#[test]
+fn test_wildcard_colon_load_skips_non_prg_entries() {
+    // KCS Power Cartridge and Final Cartridge III implement DLOAD without a
+    // filename as LOAD":*",8,1. The first directory entry can be a DIR in a
+    // virtual directory or a DEL separator entry on a D64. The stock 1541 DOS
+    // wildcard path accepts that entry and then fails with a type mismatch, so
+    // make sure wildcard loads skip non-PRG entries and select the first PRG.
+    let mut del_separator = DirectoryEntry::new(b"----------------", 18, 0, 0);
+    del_separator.file_type = 0x80; // DEL
+    let entries = [
+        DirectoryEntry::new_dir(b"SUBDIR", 1, 0),
+        del_separator,
+        DirectoryEntry::from_file_info(b"HELLO", false, 16),
+    ];
+
+    let (mut drive, mut bridge) = setup_drive(true, 8);
+    let mut src = PagedDirectorySource::<144>::new(b"TEST");
+    src.set_page_entries(0, &entries, false);
+    let mut vdir = VirtualDiskImage::new(src, b"TEST");
+    let file_data: &'static [u8] = Box::leak(Box::new(*b"HELLO VIRTUAL DATA"));
+    vdir.file_storage = Some(MemoryStorage::new(file_data));
+    // HELLO is slot 2 after SUBDIR and the DEL separator.
+    vdir.set_prg_start(17, 2);
+
+    let mut runner = DiskRunner {
+        image: AnyDiskImage::VirtualDisk(vdir),
+        last_half_track: 255,
+    };
+    bridge.sync_hook = Some(Box::new(move |buffer| {
+        runner.sync(buffer);
+    }));
+    bridge.ticks(&mut drive, 100);
+
+    let mut status = Vec::new();
+    let mut received = Vec::new();
+    pollster::block_on(async {
+        {
+            let mut bus = IecTestBridge {
+                drive: &mut drive,
+                bridge: &mut bridge,
+            };
+            IecCommander::new(&mut bus)
+                .open(8, 0xF0)
+                .send(b":*")
+                .execute()
+                .await?;
+        }
+        bridge.ticks(&mut drive, 25_000_000);
+        {
+            let mut bus = IecTestBridge {
+                drive: &mut drive,
+                bridge: &mut bridge,
+            };
+            IecCommander::new(&mut bus)
+                .open(8, 15)
+                .receive(|b| status.push(b))
+                .await?;
+        }
+        {
+            let mut bus = IecTestBridge {
+                drive: &mut drive,
+                bridge: &mut bridge,
+            };
+            IecCommander::new(&mut bus)
+                .open(8, 0)
+                .receive(|b| received.push(b))
+                .await?;
+        }
+        Ok::<(), IecError>(())
+    })
+    .unwrap();
+
+    let status = String::from_utf8_lossy(&status);
+    assert!(status.starts_with("00, OK"), "unexpected status: {:?}", status);
+    assert_eq!(&received, b"HELLO VIRTUAL DATA");
+}

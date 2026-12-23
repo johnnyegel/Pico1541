@@ -120,6 +120,9 @@ impl<D: SettingsDriver> SettingsSaveTask<D> {
                 SettingsCommand::SaveSoundSettings(settings) => {
                     self.driver.save_sound_settings(&settings).await;
                 }
+                SettingsCommand::SaveDloadFix(enabled) => {
+                    self.driver.save_dload_fix(enabled).await;
+                }
                 SettingsCommand::SaveLastLocation(location) => {
                     self.driver.save_last_location(&location).await;
                 }

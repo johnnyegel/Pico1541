@@ -109,6 +109,7 @@ pub struct MainMenuTask<D, L, Ind, S, Internal: FileStorageDriver> {
     sys_clock_freq: u32,
     context: UiContext,
     sound_settings: SoundSettings,
+    dload_fix_enabled: bool,
     initial_location: Option<DriveLocation>,
 }
 
@@ -151,8 +152,14 @@ where
             sys_clock_freq,
             context,
             sound_settings,
+            dload_fix_enabled: true,
             initial_location: None,
         }
+    }
+
+    pub fn with_dload_fix(mut self, enabled: bool) -> Self {
+        self.dload_fix_enabled = enabled;
+        self
     }
 
     pub fn with_initial_location(mut self, location: DriveLocation) -> Self {
@@ -393,8 +400,14 @@ where
                     browser::run_internal_menu(&mut ctx).await
                 }
                 PageState::Settings => {
-                    settings::run_settings_menu(&mut self.display, &mut self.internal, self.config, &self.context)
-                        .await
+                    settings::run_settings_menu(
+                        &mut self.display,
+                        &mut self.internal,
+                        self.config,
+                        &self.context,
+                        &mut self.dload_fix_enabled,
+                    )
+                    .await
                 }
                 PageState::SoundSettings => {
                     settings::run_sound_settings_menu(

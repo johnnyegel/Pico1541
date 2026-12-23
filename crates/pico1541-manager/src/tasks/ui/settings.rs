@@ -13,6 +13,7 @@ pub async fn run_settings_menu<D, Internal>(
     _internal: &mut Internal,
     config: &SnooperConfig,
     context: &crate::tasks::ui::UiContext,
+    dload_fix_enabled: &mut bool,
 ) -> PageState
 where
     D: DisplayDriver,
@@ -20,7 +21,7 @@ where
 {
     let mut cursor = 0;
     loop {
-        let mut items = Vec::<String<32>, 4>::new();
+        let mut items = Vec::<String<32>, 5>::new();
 
         let mut id_str = String::<32>::new();
         let _ = core::fmt::write(
@@ -32,6 +33,16 @@ where
         let _ = items.push(String::from_str("Select ROM").unwrap());
 
         let _ = items.push(String::from_str("Sound Settings").unwrap());
+
+        let mut fix_str = String::<32>::new();
+        let _ = core::fmt::write(
+            &mut fix_str,
+            format_args!(
+                "DLOAD Fix: {}",
+                if *dload_fix_enabled { "On" } else { "Off" }
+            ),
+        );
+        let _ = items.push(fix_str);
 
         let _ = items.push(String::from_str("Monitor").unwrap());
 
@@ -52,6 +63,12 @@ where
                         return PageState::SoundSettings;
                     }
                     3 => {
+                        *dload_fix_enabled = !*dload_fix_enabled;
+                        let _ = context
+                            .settings_tx
+                            .try_send(crate::SettingsCommand::SaveDloadFix(*dload_fix_enabled));
+                    }
+                    4 => {
                         return PageState::Monitor;
                     }
                     _ => {}

@@ -240,6 +240,7 @@ async fn main(spawner: Spawner) {
     let mut rom_name = heapless::String::<32>::new();
     let _ = rom_name.push_str("-- Not available --");
     let mut sound_settings = pico1541_common::sound::SoundSettings::default();
+    let mut dload_fix = true;
     let mut last_location = DriveLocation::Root;
 
     fs_storage_inst = match littlefs_rust::Filesystem::mount(fs_storage_inst, littlefs_config()) {
@@ -254,6 +255,13 @@ async fn main(spawner: Spawner) {
                 if let Some(loaded) = pico1541_common::sound::SoundSettings::from_bytes(&data) {
                     sound_settings = loaded;
                     info!("Loaded Sound Settings: {:?}", sound_settings);
+                }
+            }
+
+            if let Ok(data) = fs.read_to_vec("/settings/dload_fix.dat") {
+                if data.len() == 1 {
+                    dload_fix = data[0] != 0;
+                    info!("Loaded DLOAD Fix Setting: {}", dload_fix);
                 }
             }
 
@@ -332,6 +340,7 @@ async fn main(spawner: Spawner) {
     info!("Settings loaded. Drive ID: {}", drive_id);
     SNOOPER_CONFIG.update_device_id(drive_id);
     pico1541_rp_common::tasks::sound::CURRENT_SOUND_SETTINGS.set(sound_settings);
+    pico1541_common::DLOAD_WILDCARD_FIX_ENABLED.store(dload_fix, Ordering::Relaxed);
 
     // Read RP2350 TIMER0 tick generator configuration (configured by embassy_rp::init)
     let (old_val, new_val) = {
@@ -429,6 +438,7 @@ async fn main(spawner: Spawner) {
         rom_name,
         manager_handle,
         sound_settings,
+        dload_fix,
         last_location,
     )
     .await;
@@ -549,6 +559,7 @@ async fn core0_init_task(
     rom_name: heapless::String<32>,
     manager_handle: ManagerHandle,
     sound_settings: pico1541_common::sound::SoundSettings,
+    dload_fix: bool,
     last_location: DriveLocation,
 ) {
     info!("core0_init_task started!");
@@ -661,6 +672,7 @@ async fn core0_init_task(
         ui_context,
         sound_settings,
     )
+    .with_dload_fix(dload_fix)
     .with_initial_location(last_location);
 
     spawner.spawn(menu_run(main_menu_task).unwrap());

@@ -22,3 +22,9 @@ pub use track_buffer::{
 
 pub static HALT_EMULATOR: portable_atomic::AtomicBool = portable_atomic::AtomicBool::new(false);
 pub static VIRTUAL_FS_ACTIVE: portable_atomic::AtomicBool = portable_atomic::AtomicBool::new(true);
+/// When enabled, the emulated 1541 DOS directory search skips non-PRG entries
+/// for wildcard loads without an explicit file type (e.g. ":*" used by KCS/FC3
+/// DLOAD without a filename). Can be disabled in the Settings menu for strict
+/// stock 1541 wildcard behaviour.
+pub static DLOAD_WILDCARD_FIX_ENABLED: portable_atomic::AtomicBool =
+    portable_atomic::AtomicBool::new(true);

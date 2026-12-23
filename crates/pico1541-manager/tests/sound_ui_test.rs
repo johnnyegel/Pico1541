@@ -209,3 +209,46 @@ fn test_run_sound_settings_menu_home_shortcut() {
 
     assert_eq!(next_state, PageState::MainMenu);
 }
+
+#[test]
+fn test_run_settings_menu_toggles_dload_fix() {
+    let mut display = MockDisplay;
+    let mut storage = MockStorage;
+    let config = pico1541_common::snooper::SnooperConfig::new(8);
+    let action_channel =
+        Box::leak(Box::new(Channel::<CriticalSectionRawMutex, UiAction, 16>::new()));
+    let cmd_channel =
+        Box::leak(Box::new(Channel::<CriticalSectionRawMutex, InternalCommand, 32>::new()));
+    let settings_channel =
+        Box::leak(Box::new(Channel::<CriticalSectionRawMutex, SettingsCommand, 8>::new()));
+
+    let context = UiContext {
+        action_rx: action_channel.receiver(),
+        cmd_tx: cmd_channel.sender(),
+        settings_tx: settings_channel.sender(),
+    };
+
+    let mut dload_fix_enabled = true;
+
+    // Drive ID (0), Select ROM (1), Sound Settings (2), DLOAD Fix (3).
+    let _ = action_channel.sender().try_send(UiAction::ScrollDown);
+    let _ = action_channel.sender().try_send(UiAction::ScrollDown);
+    let _ = action_channel.sender().try_send(UiAction::ScrollDown);
+    let _ = action_channel.sender().try_send(UiAction::Select);
+    let _ = action_channel.sender().try_send(UiAction::Back);
+
+    let next_state = block_on(pico1541_manager::tasks::ui::settings::run_settings_menu(
+        &mut display,
+        &mut storage,
+        &config,
+        &context,
+        &mut dload_fix_enabled,
+    ));
+
+    assert_eq!(next_state, PageState::MainMenu);
+    assert!(!dload_fix_enabled);
+    assert_eq!(
+        settings_channel.receiver().try_receive(),
+        Ok(SettingsCommand::SaveDloadFix(false))
+    );
+}

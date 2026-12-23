@@ -1,3 +1,7 @@
+use core::sync::atomic::Ordering;
+
+use pico1541_common::DLOAD_WILDCARD_FIX_ENABLED;
+
 const MEMORY_SIZE: usize = 32768;
 
 /// Computes the 1541-II ROM checksum for an 8KB block matching the 6502 self-test loop at $EAC9.
@@ -113,6 +117,89 @@ impl Memory {
             }
         }
 
+        // Patched fndfil type check at $C4C9:
+        //   LDA typflg ($0296)
+        //   BEQ $C4D7        ; accept any type when no type filter requested
+        //   LDA pattyp,X ($E7)
+        //   AND #$07
+        //   CMP typflg
+        //   BNE $C4B5
+        //   RTS
+        //
+        // A wildcard load without an explicit type filter (e.g. ":*" used by
+        // KCS / FC3 DLOAD without a filename) currently accepts the first valid
+        // directory entry, even if it is not a PRG (a DIR in a virtual directory
+        // or a DEL separator entry on a D64). The later open type check then
+        // rejects it. For normal load/open commands with a wildcard pattern and
+        // typflg == 0, require PRG entries. Directory listings (cmdnum == $0C)
+        // and other commands retain the stock accept-any-type behaviour.
+        const FNDFIL_FILTER_PATTERN: [u8; 15] = [
+            0xAD, 0x96, 0x02, // LDA $0296 (typflg)
+            0xF0, 0x09,       // BEQ $C4D7
+            0xB5, 0xE7,       // LDA pattyp,X
+            0x29, 0x07,       // AND #$07
+            0xCD, 0x96, 0x02, // CMP $0296
+            0xD0, 0xDE,       // BNE $C4B5 (fndfil)
+            0x60,             // RTS
+        ];
+        const DIR_FILTER_CAVE_ADDR: u16 = 0xBF20;
+        let mut dir_filter_cave: Option<[u8; 41]> = None;
+
+        if DLOAD_WILDCARD_FIX_ENABLED.load(Ordering::Relaxed) {
+            if let Some(pos) = rom_slice
+                .windows(FNDFIL_FILTER_PATTERN.len())
+                .position(|window| window == FNDFIL_FILTER_PATTERN)
+            {
+                // The original BNE target is 0x14 bytes before the pattern start.
+                let reject_addr = 0xC000u16.wrapping_add((pos as u16).wrapping_sub(0x14));
+                let typflg_lo = rom_slice[pos + 1];
+                let typflg_hi = rom_slice[pos + 2];
+                let pattyp_zp = rom_slice[pos + 6];
+
+                // Replace `LDA typflg` with `JMP $BF20`.
+                rom_slice[pos..pos + 3].copy_from_slice(&[
+                    0x4C,
+                    DIR_FILTER_CAVE_ADDR as u8,
+                    (DIR_FILTER_CAVE_ADDR >> 8) as u8,
+                ]);
+
+                let mut cave = [0xEAu8; 41];
+                // 0: LDA $022A (cmdnum); load/open uses cmdnum 0, dir listing uses $0C.
+                cave[0..3].copy_from_slice(&[0xAD, 0x2A, 0x02]);
+                // 3: BNE original_typflg (offset 23)
+                cave[3..5].copy_from_slice(&[0xD0, 0x12]);
+                // 5: LDA typflg
+                cave[5..8].copy_from_slice(&[0xAD, typflg_lo, typflg_hi]);
+                // 8: BNE explicit_check (offset 28)
+                cave[8..10].copy_from_slice(&[0xD0, 0x12]);
+                // 10: LDA pattyp,X ; 12: BPL accept (bit7 clear = exact name, no pattern flag)
+                cave[10..12].copy_from_slice(&[0xB5, pattyp_zp]);
+                cave[12..14].copy_from_slice(&[0x10, 0x17]);
+                // 14: LDA pattyp,X ; 16: AND #$07 ; 18: CMP #$02 (PRG) ; 20: BNE reject
+                cave[14..16].copy_from_slice(&[0xB5, pattyp_zp]);
+                cave[16..18].copy_from_slice(&[0x29, 0x07]);
+                cave[18..20].copy_from_slice(&[0xC9, 0x02]);
+                cave[20..22].copy_from_slice(&[0xD0, 0x10]);
+                // 22: RTS accept
+                cave[22] = 0x60;
+                // 23: original_typflg: LDA typflg ; 26: BEQ accept (offset 37)
+                cave[23..26].copy_from_slice(&[0xAD, typflg_lo, typflg_hi]);
+                cave[26..28].copy_from_slice(&[0xF0, 0x09]);
+                // 28: explicit_check: LDA pattyp,X ; 30: AND #$07 ; 32: CMP typflg
+                cave[28..30].copy_from_slice(&[0xB5, pattyp_zp]);
+                cave[30..32].copy_from_slice(&[0x29, 0x07]);
+                cave[32..35].copy_from_slice(&[0xCD, typflg_lo, typflg_hi]);
+                // 35: BNE reject (offset 38)
+                cave[35..37].copy_from_slice(&[0xD0, 0x01]);
+                // 37: RTS accept ; 38: JMP reject
+                cave[37] = 0x60;
+                cave[38..41].copy_from_slice(&[0x4C, reject_addr as u8, (reject_addr >> 8) as u8]);
+
+                dir_filter_cave = Some(cave);
+                patched = true;
+            }
+        }
+
         // If the ROM was patched and is in the $C000..$DFFF block, adjust cchksm at rom_slice[0]
         // ($C000) so the 1541-II boot self-test checksum remains 100% valid.
         if patched {
@@ -127,6 +214,13 @@ impl Memory {
                 orig_chk,
                 "Failed to repair 1541-II ROM checksum"
             );
+        }
+
+        let cave_offset = (DIR_FILTER_CAVE_ADDR & 0x7FFF) as usize;
+        if let Some(cave) = dir_filter_cave {
+            self.data[cave_offset..cave_offset + cave.len()].copy_from_slice(&cave);
+        } else {
+            self.data[cave_offset..cave_offset + 41].fill(0);
         }
     }
 
@@ -232,6 +326,43 @@ mod tests {
         );
     }
 
+
+    #[test]
+    fn test_fndfil_dir_filter_rom_patch() {
+        let mut sys_mem = [0u8; MEMORY_SIZE];
+        let mut memory = Memory::new(unsafe {
+            &mut *core::ptr::addr_of_mut!(sys_mem)
+        });
+
+        static mut DIR_TEST_ROM: [u8; 16384] = [0xEA; 16384];
+        let rom = unsafe { &mut *core::ptr::addr_of_mut!(DIR_TEST_ROM) };
+        // fndfil type filter pattern at CPU $C4C9 -> ROM offset 0x4C9.
+        let pattern: [u8; 15] = [
+            0xAD, 0x96, 0x02, 0xF0, 0x09, 0xB5, 0xE7, 0x29, 0x07, 0xCD, 0x96, 0x02, 0xD0, 0xDE,
+            0x60,
+        ];
+        rom[0x4C9..0x4C9 + pattern.len()].copy_from_slice(&pattern);
+
+        memory.load_rom(rom);
+
+        // Original entry now jumps to the $BF20 cave.
+        assert_eq!(memory.read(0xC4C9), 0x4C);
+        assert_eq!(memory.read(0xC4CA), 0x20);
+        assert_eq!(memory.read(0xC4CB), 0xBF);
+
+        // Cave checks cmdnum/typflg/pattyp; wildcard loads require PRG type.
+        let cave = &memory.data[0x3F20..0x3F20 + 41];
+        assert_eq!(&cave[0..3], &[0xAD, 0x2A, 0x02]); // LDA $022A (cmdnum)
+        assert_eq!(&cave[3..5], &[0xD0, 0x12]);
+        assert_eq!(&cave[5..8], &[0xAD, 0x96, 0x02]); // LDA typflg
+        assert_eq!(&cave[8..10], &[0xD0, 0x12]);
+        assert_eq!(&cave[10..12], &[0xB5, 0xE7]); // LDA pattyp,X
+        assert_eq!(&cave[12..14], &[0x10, 0x17]);
+        assert_eq!(&cave[18..20], &[0xC9, 0x02]); // CMP #2 (PRG)
+        assert_eq!(cave[22], 0x60);
+        // Reject branch jumps back to fndfil at $C4B5.
+        assert_eq!(&cave[38..41], &[0x4C, 0xB5, 0xC4]);
+    }
 
     #[test]
     fn test_rom_scanner_edge_bounds_safety() {

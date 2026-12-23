@@ -237,6 +237,30 @@ pub async fn settings_save_task(
                     }
                 }
             }
+            SettingsCommand::SaveDloadFix(enabled) => {
+                pico1541_common::DLOAD_WILDCARD_FIX_ENABLED.store(enabled, Ordering::Relaxed);
+                match Filesystem::mount(flash_storage, config) {
+                    Ok(fs) => {
+                        let _ = fs.mkdir("/settings");
+                        if let Ok(file) = fs.open(
+                            "/settings/dload_fix.dat",
+                            OpenFlags::WRITE | OpenFlags::CREATE | OpenFlags::TRUNC,
+                        ) {
+                            let _ = file.write(&[enabled as u8]);
+                            let _ = file.sync();
+                            info!("Successfully wrote /settings/dload_fix.dat: {}", enabled);
+                        }
+                        flash_storage = fs.unmount().unwrap();
+                    }
+                    Err((_, storage)) => {
+                        error!("settings_save_task: failed to mount LittleFS");
+                        flash_storage = storage;
+                    }
+                }
+                // Reload the emulated ROM from ROM_BUFFER with the updated patch state.
+                snooper_config.trigger_reset.store(true, Ordering::Relaxed);
+                info!("DLOAD wildcard fix set to {}", enabled);
+            }
             _ => {}
         }
 

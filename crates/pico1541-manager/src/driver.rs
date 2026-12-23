@@ -23,6 +23,7 @@ pub trait SettingsDriver {
     async fn install_rom_finish(&mut self);
     async fn load_rom_to_memory(&mut self, name: &str);
     async fn save_sound_settings(&mut self, _settings: &SoundSettings) {}
+    async fn save_dload_fix(&mut self, _enabled: bool) {}
     async fn save_last_location(&mut self, _location: &DriveLocation) {}
 }
 
